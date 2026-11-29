@@ -348,7 +348,8 @@ service cloud.firestore {
           && body().itemId is string && body().itemId.size() <= 80
           && body().name is string && body().name.size() > 0 && body().name.size() <= 60
           && body().text is string && body().text.size() > 0 && body().text.size() <= 500
-          && str('uid', 128) && str('av', 14000) && str('by', 80);
+          && str('uid', 128) && str('av', 14000) && str('by', 80)
+          && str('parent', 80) && str('replyTo', 60);
     }
     match /comments/{id} {
       allow get, list: if true;
@@ -391,6 +392,7 @@ service cloud.firestore {
       return base() && str('text', 3000) && arr('photos', 10) && str('groupId', 80) && str('authorId', 80)
           && (!has('authorType') || body().authorType in ['group', 'artist'])
           && flag('exclusive') && (!has('spotify') || body().spotify == null || body().spotify is map)
+          && (!has('collab') || (body().collab is list && body().collab.size() <= 3))
           && (!has('video') || body().video == null || body().video is map)
           && (!has('price') || (body().price is number && body().price >= 0 && body().price <= 10000))
           && num('likes') && num('ts');

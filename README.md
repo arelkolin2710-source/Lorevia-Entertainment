@@ -59,3 +59,11 @@ Satu file HTML per halaman (`index.html`, `gen-members.html`, `pendaftaran-train
 - `assets/js/pages/<halaman>.js` — `renderView()` per halaman.
 
 Buka lewat hosting atau server lokal (`python3 -m http.server`), bukan langsung dari file.
+
+## V11 — pembayaran Janspayment (QRIS)
+Variabel di Vercel (Settings → Environment Variables), lalu Redeploy:
+- `JANS_API_KEY` = API key Janspayment
+- `JANS_WEBHOOK_SECRET` = webhook secret (`whsec_...`)
+- `JANS_BASE_URL` = (opsional) bila domain API berbeda dari https://janspayment.com
+- `FIREBASE_SERVICE_ACCOUNT` = JSON service account
+Webhook: otomatis dikirim lewat callback_url; atau tempel `https://DOMAIN-KAMU/api/pay-webhook` di Portal → Default Callback URL.

@@ -3160,7 +3160,7 @@ function renderVSubsSec() {
     if (vsubRows === null) { vsubRows = []; window.loreviaDoc.recent('verseSubs', 300).then(r => { vsubRows = r; renderView(); }).catch(() => { vsubRows = []; }); }
     const now = Date.now(), act = vsubRows.filter(r => r.end > now).length, pays = vsubRows.reduce((s, r) => s + (r.n || 0), 0);
     return cardBox(`<h4 class="font-serif text-lg font-bold text-gold-400">Langganan chat &amp; call</h4>
-        <p class="text-[11px] text-gray-400">Penggemar membayar Rp10.000 / 30 hari lewat QRIS dinamis. Pembayaran dideteksi otomatis oleh server (webhook Midtrans) dan langganan aktif tanpa persetujuan tim &mdash; tidak ada tombol &quot;sudah bayar&quot;. Daftar ini hanya untuk memantau.</p>
+        <p class="text-[11px] text-gray-400">Penggemar membayar Rp10.000 / 30 hari lewat QRIS dinamis. Pembayaran dideteksi otomatis oleh server (webhook Janspayment) dan langganan aktif tanpa persetujuan tim &mdash; tidak ada tombol &quot;sudah bayar&quot;. Daftar ini hanya untuk memantau.</p>
         <div class="grid grid-cols-3 gap-2 text-center"><div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700"><b class="text-gold-400 text-lg">${vsubRows.length}</b><p class="text-[10px] text-gray-400">Pelanggan</p></div><div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700"><b class="text-gold-400 text-lg">${act}</b><p class="text-[10px] text-gray-400">Aktif</p></div><div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700"><b class="text-gold-400 text-lg">Rp${(pays * 10000).toLocaleString('id-ID')}</b><p class="text-[10px] text-gray-400">Total pembayaran</p></div></div>
         ${listBox(vsubRows.map(r => { const a = (appData.verseArtists || []).find(x => x.id === r.artistId); return `<div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700 flex justify-between items-center gap-3 text-sm"><div class="min-w-0"><p class="font-bold text-gold-400 truncate">${escHtml(r.name || 'Penggemar')} &rarr; ${escHtml(a ? a.name : r.artistId)}</p><p class="text-[11px] text-gray-400">${r.n}&times; bayar &middot; aktif sampai ${new Date(r.end).toLocaleDateString('id-ID')} ${r.end > now ? '' : '(berakhir)'}</p></div></div>`; }).join(''))}
         <button type="button" class="${A_BTN}" onclick="vsubRows = null; renderView()">Muat ulang</button>`);
@@ -4670,7 +4670,7 @@ function vsPostHtml(p) {
     const mineFan = fan && VAUTH.user && VAUTH.user.uid === p.uid;
     const owner = !fan && vsIsOwner(p);
     return `<article class="vs-post vs-glass" id="post_${p.id}">
-        <div class="vs-ph-row"><button type="button" class="vs-ph" ${open}>${vsAv(photo, name, 'sm', plv)}</button><div><b ${open}>${escHtml(name)}${fan ? vsBadges(plv) : VS_VF}</b><span>${vsAgo(p.ts)}${fan && g ? ' · ' + escHtml(g.name) : ''}${p.exclusive ? ' · <u>Eksklusif ' + vsRp(p.price) + '</u>' : ''}</span></div></div>
+        <div class="vs-ph-row"><button type="button" class="vs-ph" ${open}>${vsAv(photo, name, 'sm', plv)}</button><div><b ${open}>${escHtml(name)}${fan ? vsBadges(plv) : VS_VF}${vsCollabTag(p)}</b><span>${vsAgo(p.ts)}${fan && g ? ' · ' + escHtml(g.name) : ''}${p.exclusive ? ' · <u>Eksklusif ' + vsRp(p.price) + '</u>' : ''}</span></div></div>
         ${music}
         ${locked ? '' : (p.text ? `<p class="vs-text">${escHtml(p.text)}</p>${vsTrBtn(p.text)}` : '')}
         ${media}
@@ -5098,7 +5098,7 @@ function vsSubHead(title, back) {
 function vsArtistHtml(a) {
     vsLoadSubs();
     const g = vsGroup(a.groupId), sc = vsScoreOf(a), rank = vsArtistRank(a.id), lv = vsArtistLv(a.id), sub = vsMySub(a.id), on = !!(sub && sub.end > Date.now());
-    const posts = (appData.versePosts || []).filter(p => p.authorType === 'artist' && p.authorId === a.id).sort((x, y) => y.ts - x.ts);
+    const posts = (appData.versePosts || []).filter(p => (p.authorType === 'artist' && p.authorId === a.id) || vsCollabOk(p, a.id)).sort((x, y) => y.ts - x.ts);
     const has = vsStoriesOf(a.id).length > 0;
     return `<button type="button" class="vs-backlink" onclick="vsBackArtist()">${VS_ICON.back} ${escHtml(g ? g.name : 'Kembali')}</button>
         <section class="vs-hero vs-glass"><div class="vs-cover"></div><div class="vs-hero-in"><button type="button" class="vs-circle ${has ? 'story' : ''}" onclick="${has ? `vsOpenStory('${a.id}')` : ''}">${vsAv(a.photo, a.name, 'xl', lv)}</button><h2>${escHtml(a.name)}${VS_VF}</h2>${vsRankPill(rank)}<p>${escHtml(a.bio || '')}</p><small>${g ? escHtml(g.name) : ''}</small>
@@ -5926,7 +5926,7 @@ async function vsSubOpen(aid) {
     }
     VSQ.order = r.order; VSQ.exp = r.expires || Date.now() + 15 * 60000;
     vsModal(`<div class="vs-pay">${head}<div class="vs-qr"><div class="vs-qr-in">${LV_QR.svg(r.qr)}</div><div class="vs-qr-cap"><b>QRIS</b><span>Lorevia Verse &middot; ${escHtml(r.order)}</span></div></div>
-        <ol class="vs-pay-st"><li>Buka DANA / GoPay / OVO / ShopeePay / m-banking lalu scan QRIS</li><li>Nominal <b>${vsRp(VS_SUB_PRICE)}</b> terisi otomatis</li><li>Setelah bayar, langganan aktif <b>sendiri</b> &mdash; tidak perlu menekan apa pun</li></ol>
+        <ol class="vs-pay-st"><li>Buka DANA / GoPay / OVO / ShopeePay / m-banking lalu scan QRIS</li><li>Nominal <b>${vsRp(r.amount || VS_SUB_PRICE)}</b> terisi otomatis (sudah termasuk kode unik/biaya gateway bila ada)</li><li>Setelah bayar, langganan aktif <b>sendiri</b> &mdash; tidak perlu menekan apa pun</li></ol>
         <div class="vs-pay-wait"><span class="vs-spin"></span><div><b>Menunggu pembayaran…</b><small>Berlaku <span id="vsqT">15:00</span></small></div></div>
         <button type="button" class="vs-link" onclick="vsSubClose()">Batal</button></div>`, 'wide');
     VSQ.timer = setInterval(() => { const t = $id('vsqT'); if (!t) { vsSubStop(); return; } const left = Math.max(0, VSQ.exp - Date.now()); t.textContent = String(Math.floor(left / 60000)).padStart(2, '0') + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0'); if (!left) { vsSubStop(); vsModal(`<div class="vs-pay">${head}<div class="vs-note">QR kedaluwarsa. Jika kamu sudah membayar, langganan tetap aktif otomatis dalam beberapa saat.</div><button type="button" class="vs-pill" onclick="vsSubOpen('${aid}')">Buat QR baru</button><button type="button" class="vs-link" onclick="vsSubClose()">Tutup</button></div>`, 'wide'); } }, 500);
@@ -6303,12 +6303,14 @@ function vsStudioRender() {
         ${VST.video ? `<div class="vs-st-vid"><video src="${VST.video.url}" playsinline muted controls preload="metadata"></video><button type="button" class="x" onclick="vstRmVideo()">&times;</button><div class="vs-st-kind"><button type="button" class="${VST.kind === 'reel' ? 'on' : ''}" onclick="VST.kind='reel'; vsStudioRender()">Reels</button><button type="button" class="${VST.kind === 'video' ? 'on' : ''}" onclick="VST.kind='video'; vsStudioRender()">Video</button></div></div>` : ''}
         ${VSP.photos.length ? `<div class="vs-st-ph">${VSP.photos.map((p, i) => `<div><img src="${p}" alt=""><button type="button" class="x" onclick="vstRmPhoto(${i})">&times;</button></div>`).join('')}</div><small class="vs-mut">${VSP.photos.length}/${vstLimit()} foto${staff ? ' · carousel' : ''}</small>` : ''}
         ${VST.showMusic || VSP.url ? `<div class="vs-st-mu"><input id="vpUrl" placeholder="Tempel link Spotify" value="${escHtml(VSP.url)}" oninput="vsSpInput(this.value); vstSync()"><div id="vpSp">${vsSpFormHtml()}</div></div>` : ''}
+        ${w.t === 'artist' && VST.showCollab ? vstCollabHtml(w.o) : ''}
         ${staff && VST.exclusive ? `<div class="vs-st-ex"><span>Harga konten eksklusif</span><select onchange="VST.price=parseInt(this.value,10); vsStudioRender()">${[1,2,3,4,5,6,7,8,9,10].map(k => `<option value="${k * 1000}" ${VST.price === k * 1000 ? 'selected' : ''}>${vsRp(k * 1000)}</option>`).join('')}</select></div>` : ''}
         ${VST.busy && VST.pct != null ? `<div class="vs-st-pr"><i style="width:${VST.pct}%"></i></div>` : ''}</div>
       <div class="vs-st-bar"><label title="Foto">${VS_ICON.photo}<input type="file" accept="image/*" multiple hidden onchange="vstPick(this)"></label>
         <label title="Kamera">${VS_ICON.camera}<input type="file" accept="image/*" capture="environment" hidden onchange="vstPick(this)"></label>
         ${staff ? `<label title="Video / Reels">${VS_ICON.reel}<input type="file" accept="video/*" hidden onchange="vstPickVideo(this)"></label>` : ''}
         <button type="button" class="${VST.showMusic ? 'on' : ''}" onclick="VST.showMusic=!VST.showMusic; vsStudioRender()" title="Musik">${VS_ICON.music}</button>
+        ${w.t === 'artist' ? `<button type="button" class="${(VST.collab || []).length ? 'on' : ''}" onclick="VST.showCollab=!VST.showCollab; vsStudioRender()" title="Kolaborasi">${VS_ICON.people}</button>` : ''}
         ${w.t === 'artist' ? `<button type="button" onclick="vsStudioClose(); vsLiveStart()" title="Live">${VS_ICON.live}</button>` : ''}
         ${staff ? `<button type="button" class="${VST.exclusive ? 'on' : ''}" onclick="VST.exclusive=!VST.exclusive; vsStudioRender()" title="Visibilitas">${VST.exclusive ? VS_ICON.eyeOff : VS_ICON.eye}</button>` : ''}
         <span id="vstCount">${VSP.text.length}/500</span></div>`;
@@ -6366,12 +6368,13 @@ async function vstPublish() {
             const post = { id: 'vp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), authorType: isA ? 'artist' : 'group', authorId: o.id, groupId: isA ? (o.groupId || '') : o.id, text, photos,
                 exclusive: !!VST.exclusive, price: VST.exclusive ? VST.price : 0, ts: Date.now(), likes: 0 };
             if (video) post.video = video;
+            if (isA && (VST.collab || []).length) post.collab = VST.collab.slice(0, 3).map(id => ({ id, st: 'pending' }));
             if (sp) { const c = VS_SPC[sp.type + '_' + sp.id] || {}; post.spotify = { type: sp.type, id: sp.id, url: sp.url, title: String(sp.title || c.title || '').slice(0, 200), artist: String(sp.artist || c.artist || '').slice(0, 200), cover: String(sp.cover || c.cover || '').slice(0, 300) }; VS.autoPid = post.id; }
             appData.versePosts.unshift(post);
             await commitAdminChange('Postingan terbit!');
             VS.tab = 'me'; VS.stab = 'post';
         }
-        VSP.text = ''; VSP.photos = []; VSP.url = ''; VSP.sp = null; VSP.spState = ''; VST.video = null; VST.exclusive = false; VST.showMusic = false;
+        VSP.text = ''; VSP.photos = []; VSP.url = ''; VSP.sp = null; VSP.spState = ''; VST.video = null; VST.exclusive = false; VST.showMusic = false; VST.collab = []; VST.showCollab = false;
         VST.busy = ''; vsStudioClose(); renderView(); vsScrollTop();
     } catch (e) { VST.busy = ''; alert('Postingan gagal dikirim: ' + (vsAuthErr ? vsAuthErr(e) : (e.message || e))); const g4 = $id('vstGo'); if (g4) { g4.disabled = false; g4.textContent = 'Terbitkan'; } }
 }
@@ -6418,7 +6421,8 @@ function vsReelsInit() {
 // ---------- Unduh foto/video dengan watermark Lorevia Verse ----------
 let _wmImg = null;
 function vsWmLoad() { return _wmImg || (_wmImg = new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = LV_WM; })); }
-async function vsWmDraw(ctx, w, h) {
+async function vsWmDraw(ctx, w, h, info) {
+    if (info) await vsWmInfoDraw(ctx, w, h, info);
     const lg = await vsWmLoad(), s = Math.round(Math.min(w, h) * .1), pad = Math.round(s * .45);
     ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = s * .18; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
     ctx.font = '700 ' + Math.round(s * .46) + 'px Poppins, "Segoe UI", Arial, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.95)';
@@ -6431,7 +6435,7 @@ async function vsDlPhoto(pid, idx) {
     const p = (appData.versePosts || []).find(x => x.id === pid); if (!p || !(p.photos || [])[idx]) return;
     try {
         const im = await vsLoadImg(p.photos[idx]), c = document.createElement('canvas'), k = Math.max(1, 1440 / Math.max(im.naturalWidth, im.naturalHeight)); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-        const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height); await vsWmDraw(x, c.width, c.height);
+        const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height); await vsWmDraw(x, c.width, c.height, vsWmInfo(p));
         c.toBlob(b => vsSaveBlob(b, 'lorevia-verse-' + pid + '-' + (idx + 1) + '.jpg'), 'image/jpeg', .92);
     } catch (e) { alert('Foto gagal diunduh.'); }
 }
@@ -6450,8 +6454,8 @@ async function vsDlVideo(pid) {
         const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], mt = types.find(t => MediaRecorder.isTypeSupported(t)) || '';
         const rec = new MediaRecorder(out, mt ? { mimeType: mt, videoBitsPerSecond: 3500000 } : {}), parts = []; rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
         const done = new Promise(r => { rec.onstop = r; }); rec.start(500);
-        const lg = await vsWmLoad(); let stop = false;
-        const draw = async () => { if (stop) return; x.drawImage(v, 0, 0, W, H); await vsWmDraw(x, W, H); vsDlOv('Menambah watermark… ' + Math.min(99, Math.round(v.currentTime / Math.max(.1, v.duration) * 100)) + '%'); requestAnimationFrame(draw); };
+        const lg = await vsWmLoad(), WMI = vsWmInfo(p); let stop = false;
+        const draw = async () => { if (stop) return; x.drawImage(v, 0, 0, W, H); await vsWmDraw(x, W, H, WMI); vsDlOv('Menambah watermark… ' + Math.min(99, Math.round(v.currentTime / Math.max(.1, v.duration) * 100)) + '%'); requestAnimationFrame(draw); };
         v.onended = () => { stop = true; setTimeout(() => rec.stop(), 300); };
         if (ac && ac.state === 'suspended') await ac.resume(); await v.play(); draw(); await done;
         const ext = /mp4/.test(rec.mimeType || mt) ? 'mp4' : 'webm'; vsSaveBlob(new Blob(parts, { type: rec.mimeType || mt || 'video/webm' }), 'lorevia-verse-' + pid + '.' + ext);
@@ -6614,6 +6618,101 @@ async function vsLiveSend() {
     try { await window.loreviaDoc.set('verseLiveChat', id, doc); } catch (e) { alert('Komentar gagal: ' + vsAuthErr(e)); }
 }
 window.addEventListener('beforeunload', () => { const H = VSLV.host; if (H && window.loreviaDoc) { try { window.loreviaDoc.merge('verseLives', H.aid, { state: 'ended' }); } catch (e) {} } });
+
+// =====================================================================
+// V11 — Balas komentar, kolaborasi artis, watermark info idol
+// =====================================================================
+// [F-BALAS] komentar bisa saling dibalas (balasan ditaruh di bawah komentar induk)
+const VSCR = { reply: {} };   // reply[postId] = { id: induk, name }
+function vsCommentHtml(c, pid, isReply) {
+    const mine = !!(VAUTH.user && c.uid && c.uid === VAUTH.user.uid);
+    const can = mine || vsIsAdmin() || (!c.uid && c.name === vsMyName());
+    const rt = c.replyTo ? `<a class="vs-rt">@${escHtml(c.replyTo)}</a> ` : '';
+    return `<div class="vs-c ${isReply ? 'rp' : ''}" id="vc_${c._id}">${vsAv(c.av, c.name, 'xs', vsUidLv(c.uid))}<div class="vs-c-b"><div><b>${escHtml(c.name)}</b>${vsBadges(vsUidLv(c.uid))} <small>${vsAgo(c.ts)}</small></div><p>${rt}${escHtml(c.text)}</p>${vsTrBtn(c.text)}
+        <div class="vs-c-a"><button type="button" class="vs-link" onclick="vsReplyTo('${pid}','${c.parent || c._id}','${escHtml(String(c.name).replace(/'/g, ''))}')">Balas</button>${can ? `<button type="button" class="vs-link" onclick="vsDelComment('${pid}','${c._id}')">hapus</button>` : ''}</div></div></div>`;
+}
+async function vsComments(id, keepOpen) {
+    const box = $id('vcm_' + id); if (!box) return;
+    if (!box.hidden && !keepOpen) { box.hidden = true; return; }
+    box.hidden = false; if (!keepOpen) box.innerHTML = '<small class="vs-mut">Memuat komentar…</small>';
+    try {
+        const rows = await window.loreviaComments.list(id), top = rows.filter(c => !c.parent).sort((a, b) => b.ts - a.ts), kids = {};
+        rows.filter(c => c.parent).sort((a, b) => a.ts - b.ts).forEach(c => (kids[c.parent] = kids[c.parent] || []).push(c));
+        const orphan = rows.filter(c => c.parent && !top.some(t => t._id === c.parent));
+        box.innerHTML = `<div class="vs-cmh">${rows.length} komentar</div>` + (rows.length ? top.concat(orphan).map(c => vsCommentHtml(c, id) + (kids[c._id] || []).map(k => vsCommentHtml(k, id, true)).join('')).join('') : '<small class="vs-mut">Jadilah yang pertama berkomentar.</small>')
+            + `<div class="vs-rbar" id="vrb_${id}" hidden></div><div class="vs-cform"><input id="vci_${id}" maxlength="500" placeholder="Tulis komentar…" onkeydown="if(event.key==='Enter')vsSendComment('${id}')"><button type="button" class="vs-btn sm" onclick="vsSendComment('${id}')">Kirim</button></div>`;
+        vsReplyBar(id);
+    } catch (e) { box.innerHTML = '<small class="vs-mut">Komentar gagal dimuat.</small>'; }
+}
+function vsReplyBar(pid) {
+    const b = $id('vrb_' + pid), r = VSCR.reply[pid]; if (!b) return;
+    if (!r) { b.hidden = true; b.innerHTML = ''; return; }
+    b.hidden = false; b.innerHTML = `Membalas <b>@${escHtml(r.name)}</b><button type="button" onclick="vsReplyTo('${pid}')" aria-label="Batal">&times;</button>`;
+}
+function vsReplyTo(pid, parent, name) {
+    if (!parent) delete VSCR.reply[pid]; else VSCR.reply[pid] = { id: parent, name: name };
+    vsReplyBar(pid); const i = $id('vci_' + pid); if (i && parent) { i.focus(); i.placeholder = 'Balas ' + name + '…'; } else if (i) i.placeholder = 'Tulis komentar…';
+}
+async function vsSendComment(id) {
+    const inp = $id('vci_' + id); const text = inp ? inp.value.trim() : ''; if (!text) return;
+    if (!VAUTH.user && !vsIsAdmin()) { alert('Masuk dulu untuk berkomentar.'); return; }
+    const c = { type: 'versePost', itemId: String(id), name: (vsMyName() || 'Penggemar').slice(0, 60), text: text.slice(0, 500), ts: Date.now() };
+    const r = VSCR.reply[id]; if (r) { c.parent = String(r.id).slice(0, 80); c.replyTo = String(r.name).slice(0, 60); }
+    if (VAUTH.user) c.uid = VAUTH.user.uid;
+    const av = vsMyAv(); if (av) c.av = av;
+    try { await window.loreviaComments.add(c); delete VSCR.reply[id]; vsComments(id, true); }
+    catch (e) { alert('Komentar gagal dikirim: ' + vsAuthErr(e)); }
+}
+async function vsDelComment(pid, cid) { try { await window.loreviaComments.del(cid); vsComments(pid, true); } catch (e) { alert('Gagal menghapus komentar.'); } }
+
+// [F-KOLAB] artis mengundang artis lain jadi kolaborator (seperti Instagram). Postingan baru tampil di profil kolaborator setelah dia MENERIMA.
+VST.collab = []; VST.showCollab = false;
+function vsCollabOk(p, aid) { return !!(p.collab || []).some(c => c.id === aid && c.st === 'ok'); }
+function vsCollabTag(p) {
+    const l = (p.collab || []).filter(c => c.st === 'ok' && vsArtist(c.id)), pend = (p.collab || []).filter(c => c.st === 'pending').length;
+    let h = l.map(c => ` <em class="vs-collab">&amp; ${escHtml(vsArtist(c.id).name)}</em>`).join('');
+    if (pend && vsIsOwner(p)) h += ` <em class="vs-collab wait">${pend} undangan menunggu</em>`;
+    return h;
+}
+function vstCollabHtml(me) {
+    const others = (appData.verseArtists || []).filter(a => a.id !== me.id);
+    return `<div class="vs-st-co"><b>Undang kolaborasi <small>(maks 3 · muncul di profil mereka setelah menerima)</small></b><div class="vs-co-l">${others.map(a => `<button type="button" class="${(VST.collab || []).includes(a.id) ? 'on' : ''}" onclick="vstCollabTog('${a.id}')">${vsAv(a.photo, a.name, 'xs')}<span>${escHtml(a.name)}</span></button>`).join('') || '<small class="vs-mut">Belum ada artis lain.</small>'}</div></div>`;
+}
+function vstCollabTog(id) { const l = VST.collab = VST.collab || []; const i = l.indexOf(id); if (i >= 0) l.splice(i, 1); else if (l.length < 3) l.push(id); else alert('Maksimal 3 kolaborator.'); vsStudioRender(); }
+function vsCollabInvites(aid) { return (appData.versePosts || []).filter(p => (p.collab || []).some(c => c.id === aid && c.st === 'pending')).sort((a, b) => b.ts - a.ts); }
+function vsCollabInbox(kind, o) {
+    if (kind !== 'artist') return '';
+    const l = vsCollabInvites(o.id); if (!l.length) return '';
+    return `<div class="vs-collab-in"><h4>${VS_ICON.people} Undangan kolaborasi (${l.length})</h4>${l.map(p => { const a = vsArtist(p.authorId) || {}; return `<div class="vs-ci"><div>${vsAv(a.photo, a.name, 'sm')}<span><b>${escHtml(a.name || 'Artis')}</b> mengundangmu berkolaborasi<small>${escHtml((p.text || 'Postingan foto/video').slice(0, 80))}</small></span></div>
+        <div><button type="button" class="vs-btn sm" onclick="vsCollabAnswer('${p.id}','${o.id}',true)">Terima</button><button type="button" class="vs-link" onclick="vsCollabAnswer('${p.id}','${o.id}',false)">Tolak</button></div></div>`; }).join('')}</div>`;
+}
+async function vsCollabAnswer(pid, aid, ok) {
+    const p = (appData.versePosts || []).find(x => x.id === pid); if (!p) return;
+    p.collab = (p.collab || []).map(c => c.id === aid ? Object.assign({}, c, { st: 'ok' }) : c).filter(c => ok || c.id !== aid);
+    if (!p.collab.length) delete p.collab;
+    try { await commitAdminChange(ok ? 'Kolaborasi diterima' : 'Undangan ditolak'); } catch (e) { alert('Gagal: ' + (e.message || e)); }
+    renderView();
+}
+const _vsStaffPanel11 = vsStaffPanel;
+vsStaffPanel = function (kind, o) { return vsCollabInbox(kind, o) + _vsStaffPanel11(kind, o); };
+
+// [F-WM] watermark unduhan: nama idol, grup, tanggal posting, "Diproduksi oleh Lorevia Entertainment"
+function vsWmInfo(p) {
+    const a = p.authorType === 'artist' ? vsArtist(p.authorId) : null, g = vsGroup(p.groupId || (a && a.groupId) || (p.authorType === 'group' ? p.authorId : ''));
+    const co = (p.collab || []).filter(c => c.st === 'ok' && vsArtist(c.id)).map(c => vsArtist(c.id).name);
+    const nm = (a ? a.name : (g ? g.name : 'Lorevia')) + (co.length ? ' x ' + co.join(' x ') : '');
+    return { name: nm, group: g ? g.name : '', date: new Date(p.ts || Date.now()).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }), by: 'Diproduksi oleh Lorevia Entertainment' };
+}
+async function vsWmInfoDraw(ctx, w, h, i) {
+    const s = Math.round(Math.min(w, h) * .1), pad = Math.round(s * .45), f = '"Poppins","Segoe UI",Arial,sans-serif';
+    ctx.save(); const gr = ctx.createLinearGradient(0, h - s * 2.6, 0, h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.5)'); ctx.fillStyle = gr; ctx.fillRect(0, h - s * 2.6, w, s * 2.6);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = s * .15;
+    const maxW = w - pad * 2 - s * 4.2, fit = (t, px, wt) => { let z = px; ctx.font = wt + ' ' + z + 'px ' + f; while (ctx.measureText(t).width > maxW && z > 8) { z -= 1; ctx.font = wt + ' ' + z + 'px ' + f; } return t; };
+    let y = h - pad;
+    ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillText(fit(i.by, Math.round(s * .26), '500'), pad, y); y -= s * .36;
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillText(fit((i.group ? i.group + ' · ' : '') + i.date, Math.round(s * .3), '500'), pad, y); y -= s * .42;
+    ctx.fillStyle = '#fff'; ctx.fillText(fit(i.name, Math.round(s * .46), '700'), pad, y); ctx.restore();
+}
 
 
 // ======== Halaman: medpart ========
@@ -7362,7 +7461,7 @@ function adminOverviewHtml() {
             <div class="adm-cats">${cats.map((c, i) => `<button type="button" class="${i === 0 ? 'dk' : ''}" onclick="switchAdminTab('${c[0]}')"><span>${c[3]}</span><small>${c[1]}</small><b>${c[2]}</b></button>`).join('')}</div>
         </div>
         <div class="adm-col">
-            <div class="adm-dark"><small>Verse &amp; Pembayaran</small><h4>Langganan Rp10.000</h4><p>QRIS otomatis \u00B7 Midtrans</p></div>
+            <div class="adm-dark"><small>Verse &amp; Pembayaran</small><h4>Langganan Rp10.000</h4><p>QRIS otomatis \u00B7 Janspayment</p></div>
             <div class="adm-lb"><span>Pesanan terbaru</span></div>
             <div class="adm-list">${recent.length ? recent.map(o => `<div><span>\u{1F4E6}</span><div><b>${esc(o.name || o.buyer || o.id || 'Pesanan')}</b><small>${esc(o.status || '')}</small></div><em>Rp${Number(o.total || 0).toLocaleString('id-ID')}</em></div>`).join('') : '<p>Belum ada pesanan.</p>'}</div>
             <button type="button" class="adm-send" onclick="switchAdminTab('store')">Kelola toko &amp; pesanan</button>

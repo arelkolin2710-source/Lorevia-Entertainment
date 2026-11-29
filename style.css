@@ -1886,3 +1886,32 @@ body:has(.adm) { background: #e9f0eb !important; background-image: none !importa
 .vs-live { overflow: clip; }
 .vs-l-ctl { position: absolute; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); flex-direction: column; z-index: 6; }
 .vs-l-bar { left: 12px; right: 12px; }
+
+/* ===== V11 ===== */
+/* [F-NAV] navigasi menempel di dasar layar (tidak melayang, tidak ikut scroll). Penyebab lama: perspective pada .vs membuat 'fixed' ikut tergulung. */
+.vs { perspective: none !important; transform: none !important; filter: none !important; }
+.vs-nav.glass3d { position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important; transform: none !important; width: 100% !important; max-width: none !important; margin: 0 !important;
+  border-radius: 26px 26px 0 0 !important; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)) !important; z-index: 70 !important;
+  background: rgba(255,255,255,.94) !important; border: 0 !important; border-top: 1px solid rgba(22,20,28,.08) !important; box-shadow: 0 -8px 24px rgba(22,20,28,.08) !important; }
+.vs-nav.glass3d .vs-nb-bub { left: 10px !important; width: calc((100% - 20px) / var(--n)) !important; top: 8px !important; bottom: calc(8px + env(safe-area-inset-bottom)) !important; }
+.vs-nav.glass3d::before { display: none; }
+.vs-mini { bottom: calc(76px + env(safe-area-inset-bottom)) !important; z-index: 69 !important; }
+.vs-main { padding-bottom: calc(110px + env(safe-area-inset-bottom)) !important; }
+/* [F-BALAS] balasan komentar */
+.vs-c.rp { margin-left: 34px; border-left: 2px solid rgba(255,77,148,.25); padding-left: 8px; }
+.vs-rt { color: #ff4d94; font-weight: 700; }
+.vs-c-a { display: flex; gap: 12px; }
+.vs-rbar { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding: 6px 12px; border-radius: 14px; background: #ffe3ef; color: #16141c; font-size: .78rem; }
+.vs-rbar button { border: 0; background: none; font-size: 1.1rem; color: #8b8793; cursor: pointer; }
+/* [F-KOLAB] kolaborasi */
+.vs-collab { font-style: normal; font-weight: 600; color: #ff4d94; font-size: .85em; }
+.vs-collab.wait { color: #8b8793; font-weight: 500; }
+.vs-st-co { padding: 10px 0; } .vs-st-co > b { display: block; font-size: .85rem; margin-bottom: 8px; } .vs-st-co small { font-weight: 400; color: #8b8793; }
+.vs-co-l { display: flex; flex-wrap: wrap; gap: 8px; }
+.vs-co-l button { display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; border-radius: 999px; border: 1px solid rgba(22,20,28,.1); background: #fff; font: inherit; font-size: .8rem; cursor: pointer; }
+.vs-co-l button.on { background: #16141c; color: #fff; border-color: #16141c; }
+.vs-collab-in { margin: 0 0 14px; padding: 14px; border-radius: 24px; background: #fff; border: 1px solid rgba(255,77,148,.25); box-shadow: 0 10px 24px rgba(255,77,148,.12); }
+.vs-collab-in h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; color: #ff4d94; font-size: .95rem; }
+.vs-ci { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(22,20,28,.06); }
+.vs-ci > div:first-child { display: flex; align-items: center; gap: 10px; min-width: 0; } .vs-ci span small { display: block; color: #8b8793; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52vw; }
+.vs-ci > div:last-child { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
