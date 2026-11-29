@@ -52,6 +52,9 @@ service cloud.firestore {
     //   V15 VERSE: SUARA VOTE
     //   V16 VERSE: BANNER IKLAN BERANDA
     //   V17 VERSE: TAGIHAN PEMBAYARAN (ditulis server)
+    //   V18 VERSE: LIVE IDOL (status siaran)
+    //   V19 VERSE: KOMENTAR LIVE
+    //   V20 VERSE: SINYAL LIVE (WebRTC)
     //   S01 PENGATURAN UMUM
     //   PENUTUP        : semua koleksi lain ditolak
     // =====================================================================
@@ -388,6 +391,7 @@ service cloud.firestore {
       return base() && str('text', 3000) && arr('photos', 10) && str('groupId', 80) && str('authorId', 80)
           && (!has('authorType') || body().authorType in ['group', 'artist'])
           && flag('exclusive') && (!has('spotify') || body().spotify == null || body().spotify is map)
+          && (!has('video') || body().video == null || body().video is map)
           && (!has('price') || (body().price is number && body().price >= 0 && body().price <= 10000))
           && num('likes') && num('ts');
     }
@@ -460,7 +464,7 @@ service cloud.firestore {
     // postingan penggemar (foto + Spotify) di komunitas
     function okFanPost() {
       return small() && request.auth != null && body().uid == request.auth.uid
-          && str('name', 60) && str('av', 14000) && str('groupId', 80) && str('text', 2000) && arr('photos', 4)
+          && str('name', 60) && str('av', 14000) && str('groupId', 80) && str('text', 2000) && arr('photos', 4) && !has('video')
           && (!has('spotify') || body().spotify == null || body().spotify is map) && num('likes') && num('ts');
     }
     match /verseFanPosts/{id} {
@@ -501,12 +505,16 @@ service cloud.firestore {
     // =====================================================================
     // V11 VERSE: PESAN CHAT
     // =====================================================================
+    // akun artis/grup (punya dokumen verseStaff) tidak boleh bertindak sebagai penggemar di chat/call
+    function isStaffAccount() {
+      return request.auth.token.email != null && exists(/databases/$(database)/documents/verseStaff/$(request.auth.token.email.lower()));
+    }
     function okMsg() {
       return small() && request.auth != null
           && body().fanUid is string && body().artistId is string && body().chatId == body().fanUid + '_' + body().artistId
           && body().text is string && body().text.size() >= 1 && body().text.size() <= 1000
           && body().role in ['fan', 'artist'] && str('name', 60) && str('groupId', 80) && num('ts')
-          && ((body().role == 'fan' && body().fanUid == request.auth.uid && body().uid == request.auth.uid && subActive(body().chatId))
+          && ((body().role == 'fan' && body().fanUid == request.auth.uid && body().uid == request.auth.uid && subActive(body().chatId) && !isStaffAccount())
               || (body().role == 'artist' && body().uid == request.auth.uid && isStaffFor(body().artistId)));
     }
     match /verseMsgs/{id} {
@@ -529,7 +537,7 @@ service cloud.firestore {
     }
     match /verseCalls/{id} {
       allow get, list: if callParty(resource.data);
-      allow create: if request.auth != null && okCallDoc(id) && request.resource.data.fanUid == request.auth.uid && body().state == 'ringing' && subActive(id);
+      allow create: if request.auth != null && okCallDoc(id) && request.resource.data.fanUid == request.auth.uid && body().state == 'ringing' && subActive(id) && !isStaffAccount();
       allow update: if callParty(resource.data) && okCallDoc(id) && body().fanUid == resource.data.fanUid && body().artistId == resource.data.artistId
           && (body().state != 'ringing' || (request.auth.uid == resource.data.fanUid && subActive(id)));
       allow delete: if callParty(resource.data);
@@ -604,6 +612,54 @@ service cloud.firestore {
       allow get: if request.auth != null && resource.data.uid == request.auth.uid;
       allow list: if false;
       allow create, update, delete: if false;
+    }
+
+    // =====================================================================
+    // V18 VERSE: LIVE IDOL (satu dokumen per artis = status siaran; hanya artis itu yang boleh menulis)
+    // =====================================================================
+    function okLive(id) {
+      return small() && body().artistId == id && str('groupId', 80) && str('liveId', 100) && str('title', 80)
+          && (!has('state') || body().state in ['live', 'ended']) && num('ts') && num('hb') && num('viewers') && flag('cam') && flag('mic');
+    }
+    match /verseLives/{id} {
+      allow get, list: if true;
+      allow create, update: if request.auth != null && okLive(id) && isStaffFor(id);
+      allow delete: if request.auth != null && isStaffFor(id);
+    }
+
+    // =====================================================================
+    // V19 VERSE: KOMENTAR LIVE (pelanggan aktif ditandai server-side lewat subActive, tidak bisa dipalsukan)
+    // =====================================================================
+    function okLiveChat() {
+      return small() && request.auth != null && body().uid == request.auth.uid
+          && body().liveId is string && body().liveId.size() <= 100 && body().artistId is string && body().artistId.size() <= 80
+          && body().text is string && body().text.size() >= 1 && body().text.size() <= 200
+          && str('name', 60) && str('av', 14000) && num('ts') && body().sub is bool
+          && ((body().role == 'fan' && !isStaffAccount() && body().sub == subActive(request.auth.uid + '_' + body().artistId))
+              || (body().role == 'artist' && body().sub == false && isStaffFor(body().artistId)));
+    }
+    match /verseLiveChat/{id} {
+      allow get, list: if true;
+      allow create: if okLiveChat();
+      allow update: if false;
+      allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isStaffFor(resource.data.artistId));
+    }
+
+    // =====================================================================
+    // V20 VERSE: SINYAL LIVE (penonton membuat offer, artis membalas answer; id = liveId_uid)
+    // =====================================================================
+    function okSig() {
+      return small() && request.auth != null && body().liveId is string && body().liveId.size() <= 100 && body().artistId is string && body().artistId.size() <= 80
+          && str('uid', 128) && str('offer', 30000) && str('answer', 30000) && num('ts') && num('ats') && flag('full');
+    }
+    match /verseLiveSig/{id} {
+      allow get: if request.auth != null && (resource.data.uid == request.auth.uid || isStaffFor(resource.data.artistId));
+      allow list: if request.auth != null && isStaffFor(resource.data.artistId);
+      allow create: if okSig() && body().uid == request.auth.uid && id == body().liveId + '_' + request.auth.uid;
+      allow update: if okSig() && (
+            (resource.data.uid == request.auth.uid && body().uid == request.auth.uid && id == body().liveId + '_' + request.auth.uid)
+         || (isStaffFor(resource.data.artistId) && body().uid == resource.data.uid && body().artistId == resource.data.artistId && body().offer == resource.data.offer));
+      allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isStaffFor(resource.data.artistId));
     }
 
     // =====================================================================

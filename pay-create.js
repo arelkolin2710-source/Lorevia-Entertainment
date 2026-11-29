@@ -10,6 +10,7 @@ module.exports = async (req, res) => {
     const b = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
     const artistId = String(b.artistId || '').slice(0, 80); if (!artistId) throw new Error('artistId kosong');
     const u = await verifyIdToken(String(b.idToken || ''));
+    if (u.email && await getDoc('verseStaff', u.email)) return res.status(403).end(JSON.stringify({ error: 'staff', message: 'Akun artis/grup tidak bisa berlangganan. Chat hanya untuk penggemar.' }));
     const order = ('LV' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)).toUpperCase();
     const prod = process.env.MIDTRANS_PRODUCTION === '1';
     const r = await fetch((prod ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com') + '/v2/charge', {

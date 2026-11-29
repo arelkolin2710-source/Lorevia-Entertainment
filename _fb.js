@@ -49,6 +49,6 @@ async function setDoc(c, id, data) {
 async function verifyIdToken(idToken) {
   const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + API_KEY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken }) });
   const j = await r.json(); const u = j && j.users && j.users[0]; if (!u) throw new Error('Sesi login tidak valid.');
-  return { uid: u.localId, name: u.displayName || '' };
+  return { uid: u.localId, name: u.displayName || '', email: String(u.email || '').toLowerCase() };
 }
 module.exports = { getDoc, setDoc, verifyIdToken };

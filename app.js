@@ -721,6 +721,16 @@
             const rows = []; snap.forEach(d => { const x = d.data(); x._id = d.id; rows.push(x); });
             return rows;
         },
+        // pantau koleksi secara langsung (onSnapshot). cons = [[field, nilai], ...] (hanya '=='); cb(perubahan[]) ; mengembalikan fungsi berhenti
+        watch(coll, cons, cb) {
+            let un = null, dead = false;
+            window.loreviaMedia.ready().then(() => {
+                if (dead) return;
+                const q = fs.query(fs.collection(db, coll), ...cons.map(c => fs.where(c[0], '==', c[1])));
+                un = fs.onSnapshot(q, snap => { const ch = []; snap.docChanges().forEach(c => { const x = c.doc.data(); x._id = c.doc.id; ch.push({ type: c.type, data: x }); }); cb(ch); }, e => console.warn('[Lorevia DB] pantau', coll, e));
+            }).catch(() => {});
+            return () => { dead = true; if (un) { try { un(); } catch (e) {} } };
+        },
         async where(coll, field, value) {
             await window.loreviaMedia.ready();
             const snap = await fs.getDocs(fs.query(fs.collection(db, coll), fs.where(field, '==', value)));
@@ -4412,7 +4422,7 @@ function vsStaff() {
 }
 function vsSession() { const st = vsStaff(); return st && st.kind === 'artist' ? vsArtist(st.refId) : null; }          // akun artis yang masuk
 function vsGroupSession() { const st = vsStaff(); return st && st.kind === 'group' ? vsGroup(st.refId) : null; }       // akun grup yang masuk
-function vsIsAdmin() { return typeof isAdminLoggedIn !== 'undefined' && isAdminLoggedIn; }
+function vsIsAdmin() { return false; }   // Verse tidak pernah masuk 'mode admin' (admin memakai Dasbor di #loreviaadmin)
 function vsSlug(t) { return String(t || '').replace(/[∅Øø]/g, 'o').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function vsLoginLink(g) { return location.origin + '/' + vsSlug(g.slug || g.name) + 'login'; }
 function vsMaskEmail(e) { const [u, d] = String(e).split('@'); return (u || '').slice(0, 2) + '***@' + (d || ''); }
@@ -4424,17 +4434,20 @@ function vsSetHint(u) { try { if (u) localStorage.setItem('lorevia_vs_hint', JSO
 function vsCanView() { return !!(VAUTH.user || vsIsAdmin() || (!VAUTH.ready && vsHint())); }
 function vsAuthStart() {
     if (VAUTH.started) return; VAUTH.started = true;
+    { const h = vsHint(); if (h) { VAUTH.profile = vsProfCache(h.uid); VAUTH.staffRaw = vsStaffCache(h.uid); } }
+    vsBoot();
     if (!window.loreviaAuth) { VAUTH.ready = true; VAUTH.err = 'Layanan login belum siap.'; return; }
     window.loreviaAuth.onChange(vsAuthSync);
     window.loreviaAuth.start().catch(e => { VAUTH.ready = true; VAUTH.err = vsAuthErr(e) || 'Tidak bisa terhubung ke layanan login.'; if (window.PAGE_ROUTE === 'verse') renderView(); });
 }
 async function vsAuthSync(u) {
-    VAUTH.user = u; VAUTH.staffRaw = null; VAUTH.profile = null; VAUTH.err = ''; VAUTH.joinedNow = false;
+    VAUTH.user = u; VAUTH.staffRaw = u ? vsStaffCache(u.uid) : null; VAUTH.profile = u ? vsProfCache(u.uid) : null; VAUTH.err = ''; VAUTH.joinedNow = false; if (u) VAUTH.ready = false;
     vsSetHint(u);
     if (u) {
         let st = null, pr = null, perr = false;
         try { if (window.loreviaDbReady) await Promise.race([window.loreviaDbReady, new Promise(r => setTimeout(r, 6000))]); if (window.loreviaDbEnsure) await window.loreviaDbEnsure('verse'); } catch (e) {}
-        try { st = await window.loreviaDoc.get('verseStaff', u.email); } catch (e) { console.warn('[Verse] peran:', e); }
+        let serr = false; try { st = await window.loreviaDoc.get('verseStaff', u.email); } catch (e) { serr = true; console.warn('[Verse] peran:', e); }
+        if (!serr) vsStaffCache(u.uid, st || 'none'); else st = vsStaffCache(u.uid);
         try { pr = await window.loreviaDoc.get('verseProfiles', u.uid); } catch (e) { perr = true; console.warn('[Verse] profil:', e); }
         if (pr) vsProfCache(u.uid, pr);
         else { const c = vsProfCache(u.uid); if (c) { pr = c; if (!perr) window.loreviaDoc.set('verseProfiles', u.uid, c).catch(() => {}); } }   // cadangan lokal: nama/foto tidak hilang
@@ -4447,6 +4460,10 @@ async function vsAuthSync(u) {
 // Cadangan profil di browser (dibaca bila server gagal / dokumen belum tersimpan)
 function vsProfCache(uid, val) {
     try { const k = 'lorevia_vs_prof_' + uid; if (val === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(val)); } catch (e) {}
+    return null;
+}
+function vsStaffCache(uid, val) {
+    try { const k = 'lorevia_vs_staff_' + uid; if (val === undefined) { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v && v !== 'none' ? v : null; } localStorage.setItem(k, JSON.stringify(val)); } catch (e) {}
     return null;
 }
 function vsNeedReg() { return !!(VAUTH.user && VAUTH.ready && !vsStaff() && !(VAUTH.profile && VAUTH.profile.username)); }
@@ -4643,8 +4660,9 @@ function vsPostHtml(p) {
             <div class="vs-lockov">${VS_ICON.lock}<b>Konten eksklusif</b><span>${vsRp(p.price)}</span>
             <button type="button" class="vs-btn" onclick="vsUnlockOpen('${p.id}')">Buka konten</button></div></div>`;
     } else {
-        if (photos.length) media += `<div class="vs-car" onscroll="vsCarScroll(this)">${photos.map(src => `<div class="vs-slide"><img src="${escHtml(src)}" alt="" loading="lazy"></div>`).join('')}</div>` +
+        if (photos.length) media += `<div class="vs-car" onscroll="vsCarScroll(this)">${photos.map((src, i) => `<div class="vs-slide"><img src="${escHtml(src)}" alt="" loading="lazy">${fan ? '' : `<button type="button" class="vs-dl" onclick="vsDlPhoto('${p.id}', ${i})" aria-label="Unduh foto">${VS_ICON.dl}</button>`}</div>`).join('')}</div>` +
             (photos.length > 1 ? `<div class="vs-dots">${photos.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</div>` : '');
+        if (p.video) media += vsVideoBlock(p);
         if (p.audio) media += `<button type="button" class="vs-audio" onclick="vsPlayPost('${p.id}')"><span>${VS_ICON.play}</span><em>${escHtml(p.audio.title || 'Musik')}</em>${VS_ICON.note}</button>`;
     }
     const plv = fan ? vsUidLv(p.uid) : (p.authorType === 'artist' ? vsArtistLv(p.authorId) : 0);
@@ -4724,6 +4742,7 @@ async function vsDeletePost(id) {
         return;
     }
     const i = appData.versePosts.findIndex(x => x.id === id); if (i < 0) return;
+    { const pv = appData.versePosts[i].video; if (pv && pv.mid) window.loreviaMedia.del(pv.mid, pv.chunks || 1); }
     appData.versePosts.splice(i, 1);
     await commitAdminChange('Postingan dihapus.');
 }
@@ -4794,16 +4813,7 @@ function vsCloseStory() { clearTimeout(vsStoryTimer); const ov = document.getEle
 
 // ---------- Penulis postingan (dipakai akun artis & dasbor admin untuk akun grup) ----------
 function vsComposerHtml(authorType, authorId, groupId) {
-    const prices = []; for (let v = VS_MIN_PRICE; v <= VS_MAX_PRICE; v += 1000) prices.push(v);
-    return `<div class="vs-form vs-composer">
-        <textarea id="vcText" rows="3" placeholder="Tulis sesuatu untuk fans..." oninput="VSC.text = this.value">${escHtml(VSC.text)}</textarea>
-        <div class="vc-photos">${VSC.photos.map((p, i) => `<div class="vc-ph"><img src="${p.data}" alt=""><button type="button" onclick="vcRecrop(${i})" title="Atur potongan">&#9986;</button><button type="button" class="x" onclick="vcRemove(${i})">&times;</button></div>`).join('')}
-            ${VSC.photos.length < VS_MAX_PHOTOS ? `<label class="vc-add">+<input type="file" accept="image/*" multiple hidden onchange="vcPick(this)"></label>` : ''}</div>
-        <small class="vs-mut">${VSC.photos.length}/${VS_MAX_PHOTOS} foto · rasio 1:1, potongan bisa diatur</small>
-        <input id="vcSpotify" placeholder="Link Spotify (opsional) mis. https://open.spotify.com/track/..." value="${escHtml(VSC.spotify)}" oninput="VSC.spotify = this.value">
-        <label class="vc-check"><input type="checkbox" ${VSC.exclusive ? 'checked' : ''} onchange="VSC.exclusive = this.checked; vcKeep()"> Konten eksklusif (berbayar)</label>
-        ${VSC.exclusive ? `<label class="vc-row"><span>Harga (maks Rp10.000)</span><select onchange="VSC.price = parseInt(this.value, 10)">${prices.map(v => `<option value="${v}" ${VSC.price === v ? 'selected' : ''}>${vsRp(v)}</option>`).join('')}</select></label>` : ''}
-        <button type="button" class="vs-btn" onclick="vcSubmit('${authorType}', '${authorId}', '${groupId || ''}')" ${VSC.busy ? 'disabled' : ''}>${VSC.busy || 'Terbitkan'}</button></div>`;
+    return `<button type="button" class="vs-btn" onclick="vsOpenCompose()">${VS_ICON.plus.replace('width="28" height="28"', 'width="18" height="18"')} Buka Create Studio</button>`;
 }
 function vcKeep() { renderView(); }
 async function vcPick(input) {
@@ -4928,7 +4938,7 @@ function vsStaffPanel(kind, o) {
         ${isA && VAUTH.user && String(VAUTH.user.email).endsWith('@' + window.LV_ARTIST_DOMAIN) ? '<button type="button" class="vs-btn" onclick="vsChangeArtistPw()">Ganti sandi</button>' : ''}
         <button type="button" class="vs-btn ghost" style="margin-top:8px" onclick="vsLogout()">Keluar</button></section>`;
     else body = `<section class="vs-card vs-glass"><h4>Aksi cepat</h4><div class="vs-quick"><button type="button" class="vs-glass" onclick="VS.stab='post'; renderView()"><span>${VS_ICON.plus.replace('width="28" height="28"', 'width="22" height="22"')}</span><b>Posting</b></button>
-        ${isA ? `<button type="button" class="vs-glass" onclick="VS.stab='story'; renderView()"><span>${VS_ICON.cam}</span><b>Story</b></button>` : ''}<button type="button" class="vs-glass" onclick="VS.stab='letter'; renderView()"><span>${VS_ICON.mail}</span><b>Surat</b></button></div></section>
+        ${isA ? `<button type="button" class="vs-glass" onclick="VS.stab='story'; renderView()"><span>${VS_ICON.cam}</span><b>Story</b></button><button type="button" class="vs-glass" onclick="vsLiveStart()"><span>${VS_ICON.live}</span><b>Live</b></button>` : ''}<button type="button" class="vs-glass" onclick="VS.stab='letter'; renderView()"><span>${VS_ICON.mail}</span><b>Surat</b></button></div></section>
         <h4 class="vs-h">Postingan terbaru</h4>${mine.length ? mine.slice(0, 3).map(vsPostHtml).join('') : '<p class="vs-empty">Belum ada postingan. Buka tab Postingan untuk menulis.</p>'}`;
     return head + body;
 }
@@ -4956,11 +4966,6 @@ async function vsSaveProfile(kind, id) {
 }
 
 // ---------- Sheet postingan penggemar: teks, foto, musik Spotify (deteksi judul & artis) ----------
-function vsOpenCompose() {
-    if (vsSession() || vsGroupSession()) { vsTab('me'); setTimeout(() => { const t = $id('vcText'); if (t) { t.scrollIntoView({ block: 'center' }); t.focus(); } }, 80); return; }
-    if (!VAUTH.user) { alert(vsIsAdmin() ? 'Postingan penggemar memakai akun Google. Admin membuat postingan grup lewat Dasbor Admin.' : 'Masuk dengan Google dulu untuk memposting.'); return; }
-    vsComposeRender();
-}
 function vsSpFormHtml() {
     const s = VSP.sp;
     if (!VSP.url.trim()) return '<small class="vs-mut">Tempel link lagu/album/playlist dari Spotify. Judul lagu dan pencipta/artis dideteksi otomatis.</small>';
@@ -5083,10 +5088,6 @@ function vsSplashHtml() {
 function vsActiveEvent() {
     return (appData.verseEvents || []).filter(e => e.status === 'open' && (!e.end || e.end > Date.now())).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0] || null;
 }
-function vsStoryRow() {
-    const artists = (appData.verseArtists || []).filter(a => vsFollowing(a.id)).sort((a, b) => vsStoriesOf(b.id).length - vsStoriesOf(a.id).length);
-    return `<div class="vs-row vs-stories"><button type="button" class="vs-circle on" onclick="vsTab('artists')"><span class="vs-av lg bub star">${VS_ICON.star}</span><span>Semua</span></button>${artists.map(vsArtistCircle).join('')}</div>`;
-}
 function vsAllPosts() { return (appData.versePosts || []).concat(VSF.posts || []).sort((a, b) => (b.ts || 0) - (a.ts || 0)); }
 // ---------- Musik: pemutar kaca + daftar lagu dari postingan Spotify ----------
 function vsSubHead(title, back) {
@@ -5186,7 +5187,7 @@ function vsMeHtml() {
     if (me) return vsPanelHtml(me);
     if (gs) return vsGroupPanelHtml(gs);
     const u = VAUTH.user, p = vsProf();
-    if (!u) return `<section class="vs-card vs-glass"><div class="vs-me"><span class="vs-av lg"><b>A</b></span><div><b>Admin Lorevia</b><span class="vs-mut">Mode admin</span></div></div></section>`;
+    if (!u) return vsSkelHtml();
     if (VSF.posts === null) vsLoadFan();
     const name = vsFanName(), handle = '@' + (vsProf().username || vsSlug(name) || vsSlug(String(u.email).split('@')[0]) || 'pengguna');
     const mine = (VSF.posts || []).filter(x => x.uid === u.uid);
@@ -5596,6 +5597,7 @@ const VSM = { aid: '', fan: '', msgs: [], timer: null, inbox: null, busy: false,
 function vsChatId(fanUid, aid) { return fanUid + '_' + aid; }
 function vsChatStop() { clearInterval(VSM.timer); VSM.timer = null; }
 function vsOpenChat(aid) {
+    if (vsStaff()) { vsTab('chats'); return; }
     if (!VAUTH.user) { alert('Masuk dengan akun penggemar dulu.'); return; }
     if (!vsSubActive(aid)) { vsSubOpen(aid); return; }
     VSM.aid = aid; VSM.fan = VAUTH.user.uid; VSM.msgs = []; VSM.lastKey = ''; VS.tab = 'chat'; VS.artistId = null; vsDrawerClose(); renderView(); vsScrollTop();
@@ -5635,7 +5637,7 @@ async function vsLoadInbox(aid) {
         rows.forEach(m => { const c = by[m.chatId] || (by[m.chatId] = { chatId: m.chatId, fanUid: m.fanUid, name: '', last: m, n: 0 }); c.n++; if (m.ts >= c.last.ts) c.last = m; if (m.role === 'fan') c.name = m.name; });
         VSM.inbox = Object.values(by).sort((a, b) => b.last.ts - a.last.ts);
     } catch (e) { VSM.inbox = []; }
-    if (VS.tab === 'me' && VS.stab === 'chat' && !VSM.fan) renderView();
+    if (((VS.tab === 'me' && VS.stab === 'chat') || VS.tab === 'chats') && !VSM.fan) renderView();
 }
 function vsInboxHtml(a) {
     if (VSM.fan && VSM.aid === a.id) return `<button type="button" class="vs-backlink" onclick="vsChatStop(); VSM.fan=''; VSM.inbox=null; renderView()">${VS_ICON.back} Semua chat</button><div class="vs-chat inline"><div class="vs-msgs" id="vsMsgs"></div><div class="vs-msgin vs-glass"><input id="vsMsgIn" maxlength="1000" placeholder="Balas penggemar…" onkeydown="if(event.key==='Enter')vsSendMsg()"><button type="button" class="vs-send" onclick="vsSendMsg()" aria-label="Kirim">${VS_ICON.send}</button></div></div>${(setTimeout(vsPaintMsgs, 0), '')}`;
@@ -5669,6 +5671,7 @@ async function vsCallPeer(isCaller) {
     return pc;
 }
 async function vsCallStart(aid) {
+    if (vsStaff()) return;
     const a = vsArtist(aid), u = VAUTH.user; if (!a || !u) return;
     if (!vsSubActive(aid)) { vsSubOpen(aid); return; }
     const id = vsChatId(u.uid, aid), who = vsAv(a.photo, a.name, 'xl');
@@ -5813,10 +5816,6 @@ function vsBanners() {
     const ev = vsActiveEvent();
     return ev ? `<div class="vs-banners"><button type="button" class="vs-banner ev" onclick="vsTab('vote')"><small>VOTE EVENT</small><b>${escHtml(ev.title)}</b><span>Pilih artis favoritmu</span><i>${VS_ICON.chev}</i></button></div>` : '';
 }
-function vsQuick() {
-    const q = (t, ico, l) => `<button type="button" onclick="vsTab('${t}')"><span>${VS_ICON[ico]}</span><em>${l}</em></button>`;
-    return `<div class="vs-quick">${q('music', 'note', 'Musik')}${q('board', 'star', 'Billboard')}${q('store', 'bag', 'Store')}${q('vote', 'heart', 'Vote')}${q('letter', 'mail', 'Surat')}${q('chats', 'chat', 'Chat')}</div>`;
-}
 function vsFansHtml() {
     if (VSF.posts === null) vsLoadFan();
     const posts = (VSF.posts || []).slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
@@ -5912,6 +5911,7 @@ function vsSubStop() { clearInterval(VSQ.timer); clearInterval(VSQ.poll); VSQ.ti
 function vsSubClose() { vsSubStop(); vsModalClose(); }
 function vsPayHead(a, ext) { return `<div class="vs-pay-h">${vsAv(a.photo, a.name, 'lg', vsArtistLv(a.id))}<div><small>${ext ? 'Perpanjang langganan' : 'Berlangganan'}</small><h3>${escHtml(a.name)}${VS_VF}</h3></div></div>`; }
 async function vsSubOpen(aid) {
+    if (vsStaff()) { alert('Akun artis/grup tidak bisa berlangganan. Chat hanya untuk penggemar yang sudah berlangganan.'); return; }
     if (!VAUTH.user) { alert('Masuk dengan akun penggemar dulu untuk berlangganan.'); return; }
     const a = vsArtist(aid); if (!a) return; vsSubStop();
     const s = vsMySub(aid), ext = !!(s && s.end > Date.now()); VSQ.aid = aid; VSQ.t0 = Date.now();
@@ -5950,7 +5950,7 @@ function renderView_verse() {
     if (currentRoute !== 'toko') stopPromoBanner();
     if (currentRoute !== 'verse') return;
     vsAuthStart();
-    if (VS.tab !== 'chat' && !(VS.tab === 'me' && VSM.fan)) vsChatStop();
+    if (VS.tab !== 'chat' && !((VS.tab === 'me' || VS.tab === 'chats') && VSM.fan)) vsChatStop();
     if (vsSession()) vsCallWatch();
     if (VSB.all === null && !VSB.loading && vsCanView()) vsLoadSubs();
     if (VS.loginSlug && vsStaff()) {
@@ -5963,12 +5963,13 @@ function renderView_verse() {
     if (VAUTH.user && VSF.posts === null) vsLoadFan();
     const staff = !!(vsSession() || vsGroupSession());
     let body;
-    if (VS.artistId && vsArtist(VS.artistId)) body = vsArtistHtml(vsArtist(VS.artistId));
-    else body = VS.tab === 'artists' ? vsArtistsHtml() : VS.tab === 'fans' ? vsFansHtml() : VS.tab === 'music' ? vsMusicHtml() : VS.tab === 'board' ? vsBoardHtml() : VS.tab === 'chats' ? vsChatsHtml() : VS.tab === 'chat' ? vsChatHtml() : VS.tab === 'vote' ? vsVoteHtml() : VS.tab === 'store' ? vsStoreHtml()
+    if (!vsLive() && !VS.artistId && ['home', 'artists', 'fans', 'community', 'board', 'me'].includes(VS.tab)) body = vsSkelHtml();
+    else if (VS.artistId && vsArtist(VS.artistId)) body = vsArtistHtml(vsArtist(VS.artistId));
+    else body = VS.tab === 'artists' ? vsArtistsHtml() : VS.tab === 'fans' ? vsFansHtml() : VS.tab === 'music' ? vsMusicHtml() : VS.tab === 'reels' ? vsReelsHtml() : VS.tab === 'board' ? vsBoardHtml() : VS.tab === 'chats' ? vsChatsHtml() : VS.tab === 'chat' ? vsChatHtml() : VS.tab === 'vote' ? vsVoteHtml() : VS.tab === 'store' ? vsStoreHtml()
         : VS.tab === 'letter' ? vsLetterHtml() : VS.tab === 'me' ? vsMeHtml() : VS.tab === 'notif' ? vsNotifHtml() : VS.tab === 'settings' ? vsSettingsHtml()
         : (VS.tab === 'community' && vsGroup(VS.groupId)) ? vsCommunityHtml(vsGroup(VS.groupId)) : vsHomeHtml();
     const showTop = !!VS.artistId || VS.tab === 'home' || (VS.tab === 'me' && (staff || !VAUTH.user));
-    const navOn = VS.artistId ? 'artists' : ({ home: 'home', music: 'home', fans: 'fans', board: 'artists', chats: 'artists', chat: 'artists', artists: 'artists', community: 'artists', store: 'artists', letter: 'artists', vote: 'artists', notif: 'me', me: 'me', settings: 'me' }[VS.tab] || 'home');
+    const navOn = VS.artistId ? 'artists' : ({ home: 'home', reels: 'home', music: 'home', fans: 'fans', board: 'artists', chats: 'artists', chat: 'artists', artists: 'artists', community: 'artists', store: 'artists', letter: 'artists', vote: 'artists', notif: 'me', me: 'me', settings: 'me' }[VS.tab] || 'home');
     const unread = vsUnread();
     const slots = VS_NAV.filter(n => n[0] !== 'compose').map(n => n[0]);   // 4 tombol + tombol + tengah
     const idxOf = t => VS_NAV.findIndex(n => n[0] === t), cur = idxOf(navOn), prev = VS.navPrev == null ? cur : VS.navPrev; VS.navPrev = cur;
@@ -5986,7 +5987,7 @@ function renderView_verse() {
     const el = document.querySelector('.vs'); if (el && st) el.scrollTop = st;
     if (prev !== cur) requestAnimationFrame(() => requestAnimationFrame(() => { const n = document.querySelector('.vs-nav'); if (n) n.style.setProperty('--i', cur); }));
     else { const n = document.querySelector('.vs-nav'); if (n) n.style.setProperty('--i', cur); }
-    vsBubbles(); vsAdStart(); vsAudSync();
+    vsBubbles(); vsAdStart(); vsAudSync(); vsStaffClean(); vsTiltInit(); vsReelsInit();
 }
 
 // =====================================================================
@@ -6022,10 +6023,6 @@ const VS_MEDAL = [
     { name: 'Perak', c: ['#ffffff', '#cfd4dc', '#7b8493'], ink: '#4b5565' },
     { name: 'Perunggu', c: ['#ffe0c2', '#d98c4a', '#8a4b14'], ink: '#6b3a10' }
 ];
-function vsDecor() {
-    const d = [['star', 8, 14, 0, 18], ['leaf', 84, 10, .6, 22], ['dot', 20, 70, .3, 10], ['star', 90, 62, 1.1, 14], ['heart', 14, 40, .9, 16], ['dot', 70, 80, .2, 8], ['leaf', 52, 6, 1.4, 16], ['star', 38, 84, 1.7, 12], ['heart', 76, 36, .5, 14], ['dot', 4, 88, 1, 9], ['dot', 96, 30, .7, 7]];
-    return `<div class="vs-dec" aria-hidden="true">${d.map(x => `<i class="${x[0]}" style="left:${x[1]}%;top:${x[2]}%;--dl:${x[3]}s;--s:${x[4]}px"></i>`).join('')}</div>`;
-}
 const VS_TROPHY = '<svg viewBox="0 0 64 64" width="54" height="54"><defs><linearGradient id="vtg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff1a8"/><stop offset=".55" stop-color="#f5b82e"/><stop offset="1" stop-color="#b8760b"/></linearGradient></defs><path d="M18 8h28v14c0 9-6 15-14 15S18 31 18 22z" fill="url(#vtg)"/><path d="M18 12H8c0 9 4 14 11 15M46 12h10c0 9-4 14-11 15" fill="none" stroke="#e0a21c" stroke-width="3.5" stroke-linecap="round"/><rect x="29" y="36" width="6" height="10" fill="#e0a21c"/><rect x="21" y="46" width="22" height="8" rx="3" fill="url(#vtg)"/><path d="M24 14c0 8 2 14 7 16" stroke="#fff" stroke-opacity=".7" stroke-width="3" fill="none" stroke-linecap="round"/></svg>';
 function vsVoteHtml() {
     const ev = vsVoteEv();
@@ -6112,20 +6109,6 @@ function vsHomeHtml() {
     else if (VS.feed === 'foryou') empty = 'Belum ada postingan dari yang kamu ikuti. Lihat tab Terbaru.';
     return `${vsHelloHtml()}${vsAdHtml()}${vsQuick()}${vsStoryRow()}${vsBanners()}${vsFeedTabs()}${posts.length ? posts.map(vsPostHtml).join('') : `<div class="vs-empty">${empty}${VS.feed === 'foryou' && !nf ? '<br><button type="button" class="vs-btn" style="margin-top:10px" onclick="vsTab(\'artists\')">Cari artis &amp; grup</button>' : ''}</div>`}`;
 }
-function vsChatsHtml() {
-    vsLoadSubs(); const arts = appData.verseArtists || [], mine = (VSB.mine || []).slice().sort((a, b) => b.end - a.end);
-    const act = mine.filter(s => s.end > Date.now()).map(s => vsArtist(s.artistId)).filter(Boolean);
-    const row = (a, s) => { const on = s && s.end > Date.now(); return `<div class="vs-cr ${on ? '' : 'lock'}" ${on ? `onclick="vsOpenChat('${a.id}')"` : ''}><span class="vs-cr-av">${vsAv(a.photo, a.name, 'sm', vsArtistLv(a.id))}${on ? '<i></i>' : ''}</span><div class="vs-cr-t"><b>${escHtml(a.name)}${VS_VF}</b><small>${on ? 'Aktif sampai ' + vsDate(s.end) : s ? 'Langganan berakhir ' + vsDate(s.end) : 'Wajib langganan untuk chat & call'}</small></div>
-        ${on ? '<span class="vs-cr-b">Chat</span>' : `<button type="button" class="vs-btn sm" onclick="event.stopPropagation(); vsSubOpen('${a.id}')">${s ? 'Perpanjang' : 'Langganan'}</button>`}</div>`; };
-    const others = arts.filter(a => !act.some(x => x.id === a.id));
-    return `<div class="vs-chh"><h2>Chat</h2><span><button type="button" class="vs-round bub" onclick="vsTab('artists')" aria-label="Cari">${VS_ICON.search}</button><button type="button" class="vs-round bub" onclick="vsTab('home')" aria-label="Beranda">${VS_ICON.home}</button></span></div>
-        ${vsLvLineHtml()}
-        ${act.length ? `<div class="vs-row vs-cstrip">${act.map(a => `<button type="button" class="vs-circle" onclick="vsOpenChat('${a.id}')">${vsAv(a.photo, a.name, 'lg', vsArtistLv(a.id))}<span>${escHtml(a.name.split(' ')[0])}</span></button>`).join('')}</div>` : ''}
-        <div class="vs-lock-note"><span>${VS_ICON.lock}</span><div><b>Chat &amp; call khusus pelanggan</b><small>${vsRp(VS_SUB_PRICE)} / ${VS_SUB_DAYS} hari per artis. Aktif otomatis setelah pembayaran terdeteksi.</small></div></div>
-        <h4 class="vs-h">Pesan</h4>
-        ${act.length ? mine.filter(s => s.end > Date.now()).map(s => row(vsArtist(s.artistId), s)).join('') : '<p class="vs-empty" style="padding:12px">Belum ada langganan aktif.</p>'}
-        ${others.length ? `<h4 class="vs-h">Artis lain</h4>${others.map(a => row(a, mine.find(s => s.artistId === a.id) || null)).join('')}` : ''}`;
-}
 
 // =====================================================================
 // V8 — Musik gaya "Listening now / Trending", chat bubble + keyboard HP, tema LinkedIn/Loop
@@ -6206,6 +6189,431 @@ function vsChatHtml() {
         ${on ? `<div class="vs-msgin"><input id="vsMsgIn" type="text" enterkeyhint="send" autocomplete="off" maxlength="1000" placeholder="Tulis pesan…" onkeydown="if(event.key==='Enter')vsSendMsg()"><button type="button" class="vs-send" onclick="vsSendMsg()" aria-label="Kirim">${VS_ICON.send}</button></div>`
             : `<div class="vs-msgin"><button type="button" class="vs-pill" style="width:100%" onclick="vsSubOpen('${a.id}')">Perpanjang langganan ${vsRp(VS_SUB_PRICE)}</button></div>`}</div>`;
 }
+
+// =====================================================================
+// V9 — Backend diperkuat: cache lokal (IndexedDB), tanpa kedip "mode admin"/postingan hilang saat refresh,
+//      artis tanpa fitur langganan, kotak masuk chat khusus penggemar yang sudah berlangganan
+// =====================================================================
+const VS_CACHE_KEYS = ['versePosts', 'verseArtists', 'verseGroups', 'verseStories', 'verseBanners', 'verseEvents', 'audios', 'products'];
+function vsIdb() { return new Promise(res => { try { const r = indexedDB.open('lorevia_verse', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null); } catch (e) { res(null); } }); }
+async function vsCacheLoad() { const db = await vsIdb(); if (!db) return null; return new Promise(res => { try { const q = db.transaction('k').objectStore('k').get('snap'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); }
+async function vsCacheSave() {
+    const db = await vsIdb(); if (!db) return; const d = {}; VS_CACHE_KEYS.forEach(k => { if (Array.isArray(appData[k])) d[k] = appData[k]; });
+    try { db.transaction('k', 'readwrite').objectStore('k').put({ ts: Date.now(), d }, 'snap'); } catch (e) {}
+}
+function vsLive() { return !!(VS.dbDone || VS.hyd); }
+function vsBoot() {
+    if (VS.booted) return; VS.booted = true;
+    vsCacheLoad().then(snap => {
+        if (snap && snap.d && !VS.dbDone) { VS_CACHE_KEYS.forEach(k => { if (Array.isArray(snap.d[k]) && snap.d[k].length) appData[k] = snap.d[k]; }); VS.hyd = true; renderView(); }
+    }).catch(() => {});
+    const done = () => { VS.dbDone = true; vsCacheSave(); renderView(); };
+    if (window.loreviaDbReady) Promise.race([window.loreviaDbReady, new Promise(r => setTimeout(r, 12000))]).then(done, done); else VS.dbDone = true;
+    setInterval(() => { if (VS.dbDone && document.visibilityState === 'visible') vsCacheSave(); }, 60000);
+    vsLiveRefresh(true); setInterval(() => { if (document.visibilityState === 'visible' && typeof currentRoute !== 'undefined' && currentRoute === 'verse') vsLiveRefresh(); }, 10000);
+}
+function vsSkelHtml() { return `<div class="vs-skel" aria-busy="true"><i class="h"></i><div class="r"><i class="c"></i><i class="c"></i><i class="c"></i><i class="c"></i></div><i class="b"></i><i class="p"></i><i class="p"></i></div>`; }
+// akun artis/grup: tak ada tombol langganan / chat sebagai penggemar
+function vsStaffClean() {
+    if (!vsStaff()) return;
+    document.querySelectorAll('.vs-subbox > p, .vs-subbox > .vs-pill, .vs-subbox > .vs-hero-act, .vs-cr .vs-btn, .vs-lock-note').forEach(e => e.remove());
+}
+function vsChatsHtml() {
+    const me = vsSession(), gs = vsGroupSession();
+    if (me) { if (VSM.inbox === null) vsLoadInbox(me.id); return `<div class="vs-chh"><h2>Chat penggemar</h2><span><button type="button" class="vs-round bub" onclick="vsTab('home')" aria-label="Beranda">${VS_ICON.home}</button></span></div>${vsInboxHtml(me)}`; }
+    if (gs) return `<div class="vs-chh"><h2>Chat</h2></div><p class="vs-empty">Akun grup tidak memiliki chat. Chat hanya antara artis dan penggemar yang berlangganan.</p>`;
+    vsLoadSubs(); const arts = appData.verseArtists || [], mine = (VSB.mine || []).slice().sort((a, b) => b.end - a.end);
+    const act = mine.filter(s => s.end > Date.now()).map(s => vsArtist(s.artistId)).filter(Boolean);
+    const row = (a, s) => { const on = s && s.end > Date.now(); return `<div class="vs-cr ${on ? '' : 'lock'}" ${on ? `onclick="vsOpenChat('${a.id}')"` : ''}><span class="vs-cr-av">${vsAv(a.photo, a.name, 'sm', vsArtistLv(a.id))}${on ? '<i></i>' : ''}</span><div><b>${escHtml(a.name)}${VS_VF}</b><small>${on ? 'Aktif sampai ' + vsDate(s.end) : 'Wajib langganan untuk chat'}</small></div>
+        ${on ? '<span class="vs-cr-b">Chat</span>' : `<button type="button" class="vs-btn sm" onclick="event.stopPropagation(); vsSubOpen('${a.id}')">${s ? 'Perpanjang' : 'Langganan'}</button>`}</div>`; };
+    const others = arts.filter(a => !act.some(x => x.id === a.id));
+    return `<div class="vs-chh"><h2>Chat</h2><span><button type="button" class="vs-round bub" onclick="vsTab('artists')" aria-label="Cari">${VS_ICON.search}</button><button type="button" class="vs-round bub" onclick="vsTab('home')" aria-label="Beranda">${VS_ICON.home}</button></span></div>
+        ${vsLvLineHtml()}
+        ${act.length ? `<div class="vs-row vs-cstrip">${act.map(a => `<button type="button" class="vs-circle" onclick="vsOpenChat('${a.id}')">${vsAv(a.photo, a.name, 'lg', vsArtistLv(a.id))}<span>${escHtml(a.name.split(' ')[0])}</span></button>`).join('')}</div>` : ''}
+        <div class="vs-lock-note"><span>${VS_ICON.lock}</span><div><b>Chat &amp; call khusus pelanggan</b><small>${vsRp(VS_SUB_PRICE)} / ${VS_SUB_DAYS} hari per artis. Aktif otomatis setelah pembayaran terdeteksi.</small></div></div>
+        <h4 class="vs-h">Pesan</h4>
+        ${act.length ? mine.filter(s => s.end > Date.now()).map(s => row(vsArtist(s.artistId), s)).join('') : '<p class="vs-empty" style="padding:12px">Belum ada langganan aktif.</p>'}
+        ${others.length ? `<h4 class="vs-h">Artis lain</h4>${others.map(a => row(a, mine.find(s => s.artistId === a.id) || null)).join('')}` : ''}`;
+}
+// ---------- hiasan halaman vote ----------
+function vsDecor() {
+    const d = [['star', 8, 14, 0, 18], ['leaf', 84, 10, .6, 22], ['dot', 20, 70, .3, 10], ['star', 90, 62, 1.1, 14], ['heart', 14, 40, .9, 16], ['dot', 70, 80, .2, 8], ['leaf', 52, 6, 1.4, 16], ['star', 38, 84, 1.7, 12], ['heart', 76, 36, .5, 14], ['dot', 4, 88, 1, 9], ['dot', 96, 30, .7, 7], ['star', 62, 22, .4, 10], ['heart', 30, 12, 1.2, 12], ['star', 46, 60, .8, 9], ['dot', 88, 90, 1.5, 11]];
+    const cols = ['#ff7eb9', '#ffd166', '#a78bfa', '#7ee0c3', '#fff', '#ff9ec7'];
+    const conf = Array.from({ length: 22 }, (_, i) => `<b style="left:${(i * 4.7 + 3) % 98}%;--c:${cols[i % cols.length]};--dl:${(i % 7) * .45}s;--du:${3.2 + (i % 5) * .5}s;--r:${(i * 47) % 360}deg"></b>`).join('');
+    return `<div class="vs-dec" aria-hidden="true">${d.map(x => `<i class="${x[0]}" style="left:${x[1]}%;top:${x[2]}%;--dl:${x[3]}s;--s:${x[4]}px"></i>`).join('')}</div><div class="vs-conf" aria-hidden="true">${conf}</div><div class="vs-bunt" aria-hidden="true">${Array.from({ length: 9 }, (_, i) => `<u style="--c:${cols[i % 4]}"></u>`).join('')}</div>`;
+}
+// ---------- sentuhan 3D: kartu miring halus saat disentuh / disorot ----------
+function vsTiltInit() {
+    const root = document.querySelector('.vs'); if (!root || root._tilt) return; root._tilt = true;
+    const sel = '.vs-post, .vs-card, .vs-tc, .vs-sr, .vs-rc, .vs-vc, .vs-vpod, .vs-cr, .vs-banner, .vs-quick button span';
+    let cur = null, raf = 0;
+    const set = (el, e) => { const r = el.getBoundingClientRect(); if (r.width > 460 && r.height > 300) return; const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5; el.style.setProperty('--ry', (x * 9).toFixed(2) + 'deg'); el.style.setProperty('--rx', (-y * 9).toFixed(2) + 'deg'); el.classList.add('tilt'); };
+    const clr = el => { if (el) { el.style.setProperty('--ry', '0deg'); el.style.setProperty('--rx', '0deg'); setTimeout(() => el.classList.remove('tilt'), 350); } };
+    root.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && !cur) return; const t = e.target.closest && e.target.closest(sel); if (cur && cur !== t) clr(cur); cur = t; if (!t) return; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => set(t, e)); }, { passive: true });
+    root.addEventListener('pointerdown', e => { const t = e.target.closest && e.target.closest(sel); if (t) { cur = t; set(t, e); } }, { passive: true });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => root.addEventListener(n, () => { clr(cur); cur = null; }, { passive: true }));
+}
+
+// =====================================================================
+// V10 — Create Studio, Reels & video artis, unduh berwatermark, Live idol, iklan kaca
+// =====================================================================
+const LV_WM = 'data:image/png;base64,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';
+const _ic = (p, w, f) => `<svg viewBox="0 0 24 24" width="${w || 22}" height="${w || 22}" fill="${f ? 'currentColor' : 'none'}" stroke="${f ? 'none' : 'currentColor'}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+Object.assign(VS_ICON, {
+    dl: _ic('<path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/>'),
+    live: _ic('<circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15"/>'),
+    vid: _ic('<rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10.500 5-3v9l-5-3"/>'),
+    reel: _ic('<rect x="5" y="3" width="14" height="18" rx="4"/><path d="m10 9 5 3-5 3z" fill="currentColor"/>'),
+    eye: _ic('<path d="M2 12s3.600-6.500 10-6.500S22 12 22 12s-3.600 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="2.800"/>'),
+    eyeOff: _ic('<path d="M3 3l18 18M10.600 6a9.800 9.800 0 0 1 1.400-.1c6.400 0 10 6.100 10 6.100a17 17 0 0 1-3.200 3.800M6.500 7.600A17 17 0 0 0 2 12s3.600 6.500 10 6.500c1.400 0 2.700-.3 3.800-.8"/>'),
+    mic: _ic('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+    micOff: _ic('<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5 2.200M15 10V6a3 3 0 0 0-5.700-1.300M5 11a7 7 0 0 0 11.500 5.300M12 18v3"/>'),
+    camOn: _ic('<rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10.500 5-3v9l-5-3"/>'),
+    camOff: _ic('<path d="M3 3l18 18M7 6h6a3 3 0 0 1 3 3v3.500M16 10.500l5-3v9M3 8v7a3 3 0 0 0 3 3h7"/>'),
+    flip: _ic('<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2M20 4v4h-4M4 20v-4h4"/>'),
+    send: _ic('<path d="M12 19V5m0 0-6 6m6-6 6 6"/>'),
+    close: _ic('<path d="M6 6l12 12M18 6 6 18"/>'),
+    photo: _ic('<rect x="3" y="4" width="18" height="16" rx="4"/><circle cx="9" cy="10" r="1.800"/><path d="m4 18 5-5 4 4 3-3 4 4"/>'),
+    camera: _ic('<path d="M4 8h3l1.500-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.500"/>'),
+    music: _ic('<path d="M9 18V6l11-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>'),
+    sound: _ic('<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4.500 4.500 0 0 1 0 6"/>'),
+    mute: _ic('<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9 4 6m0-6-4 6"/>')
+});
+const VST = { video: null, kind: 'reel', showMusic: false, exclusive: false, price: 5000, busy: '', open: false };
+function vsStudioWho() { const me = vsSession(), gs = vsGroupSession(); if (me) return { t: 'artist', o: me }; if (gs) return { t: 'group', o: gs }; if (VAUTH.user) return { t: 'fan' }; return null; }
+function vsOpenCompose() {
+    if (!vsStudioWho()) { alert('Masuk dengan Google dulu untuk memposting.'); return; }
+    VST.open = true; vsStudioRender();
+}
+function vsStudioClose() { VST.open = false; const e = $id('vsStudio'); if (e) e.remove(); document.body.classList.remove('vs-noscroll'); }
+function vstLimit() { const w = vsStudioWho(); return w && w.t === 'fan' ? VS_FAN_PHOTOS : VS_MAX_PHOTOS; }
+function vstHasContent() { return !!(VSP.text.trim() || VSP.photos.length || VST.video || (VSP.url.trim() && VSP.sp)); }
+function vstSync() {
+    const c = $id('vstCount'), g = $id('vstGo'); if (c) c.textContent = VSP.text.length + '/500'; if (g) g.disabled = !vstHasContent() || !!VST.busy;
+}
+function vsStudioRender() {
+    const w = vsStudioWho(); if (!w) return; let el = $id('vsStudio');
+    if (!el) { el = document.createElement('div'); el.id = 'vsStudio'; el.className = 'vs-studio'; document.body.appendChild(el); document.body.classList.add('vs-noscroll'); }
+    const staff = w.t !== 'fan', nm = staff ? w.o.name : vsFanName(), ph = staff ? w.o.photo : vsMyPhoto();
+    const handle = staff ? '@' + vsSlug(w.o.name) : '@' + (vsProf().username || vsSlug(nm) || 'pengguna');
+    el.innerHTML = `<div class="vs-st-h"><button type="button" class="vs-st-x" onclick="vsStudioClose()" aria-label="Tutup">${VS_ICON.close}</button><div><b>Create Studio</b><small>Draf baru</small></div>
+        <button type="button" class="vs-st-go" id="vstGo" onclick="vstPublish()" ${vstHasContent() && !VST.busy ? '' : 'disabled'}>${VST.busy || 'Terbitkan'}</button></div>
+      <div class="vs-st-b"><div class="vs-st-u">${vsAv(ph, nm, 'lg')}<div><b>${escHtml(nm)}${staff ? VS_VF : ''}</b><small>${handle} · ${VST.exclusive ? 'eksklusif ' + vsRp(VST.price) : 'publik'}</small></div></div>
+        <textarea id="vstText" maxlength="500" placeholder="Mau cerita apa hari ini?" oninput="VSP.text=this.value; vstSync()">${escHtml(VSP.text)}</textarea>
+        ${VST.video ? `<div class="vs-st-vid"><video src="${VST.video.url}" playsinline muted controls preload="metadata"></video><button type="button" class="x" onclick="vstRmVideo()">&times;</button><div class="vs-st-kind"><button type="button" class="${VST.kind === 'reel' ? 'on' : ''}" onclick="VST.kind='reel'; vsStudioRender()">Reels</button><button type="button" class="${VST.kind === 'video' ? 'on' : ''}" onclick="VST.kind='video'; vsStudioRender()">Video</button></div></div>` : ''}
+        ${VSP.photos.length ? `<div class="vs-st-ph">${VSP.photos.map((p, i) => `<div><img src="${p}" alt=""><button type="button" class="x" onclick="vstRmPhoto(${i})">&times;</button></div>`).join('')}</div><small class="vs-mut">${VSP.photos.length}/${vstLimit()} foto${staff ? ' · carousel' : ''}</small>` : ''}
+        ${VST.showMusic || VSP.url ? `<div class="vs-st-mu"><input id="vpUrl" placeholder="Tempel link Spotify" value="${escHtml(VSP.url)}" oninput="vsSpInput(this.value); vstSync()"><div id="vpSp">${vsSpFormHtml()}</div></div>` : ''}
+        ${staff && VST.exclusive ? `<div class="vs-st-ex"><span>Harga konten eksklusif</span><select onchange="VST.price=parseInt(this.value,10); vsStudioRender()">${[1,2,3,4,5,6,7,8,9,10].map(k => `<option value="${k * 1000}" ${VST.price === k * 1000 ? 'selected' : ''}>${vsRp(k * 1000)}</option>`).join('')}</select></div>` : ''}
+        ${VST.busy && VST.pct != null ? `<div class="vs-st-pr"><i style="width:${VST.pct}%"></i></div>` : ''}</div>
+      <div class="vs-st-bar"><label title="Foto">${VS_ICON.photo}<input type="file" accept="image/*" multiple hidden onchange="vstPick(this)"></label>
+        <label title="Kamera">${VS_ICON.camera}<input type="file" accept="image/*" capture="environment" hidden onchange="vstPick(this)"></label>
+        ${staff ? `<label title="Video / Reels">${VS_ICON.reel}<input type="file" accept="video/*" hidden onchange="vstPickVideo(this)"></label>` : ''}
+        <button type="button" class="${VST.showMusic ? 'on' : ''}" onclick="VST.showMusic=!VST.showMusic; vsStudioRender()" title="Musik">${VS_ICON.music}</button>
+        ${w.t === 'artist' ? `<button type="button" onclick="vsStudioClose(); vsLiveStart()" title="Live">${VS_ICON.live}</button>` : ''}
+        ${staff ? `<button type="button" class="${VST.exclusive ? 'on' : ''}" onclick="VST.exclusive=!VST.exclusive; vsStudioRender()" title="Visibilitas">${VST.exclusive ? VS_ICON.eyeOff : VS_ICON.eye}</button>` : ''}
+        <span id="vstCount">${VSP.text.length}/500</span></div>`;
+}
+async function vstPick(input) {
+    const files = [...input.files]; input.value = '';
+    for (const f of files) {
+        if (VSP.photos.length >= vstLimit()) break;
+        try { const d = await openCropper(f); if (d) VSP.photos.push(await vsShrink(d, 900, 900, .8)); } catch (e) { alert('Foto tidak bisa diproses.'); }
+    }
+    vsStudioRender();
+}
+function vstRmPhoto(i) { VSP.photos.splice(i, 1); vsStudioRender(); }
+function vstRmVideo() { if (VST.video) { try { URL.revokeObjectURL(VST.video.url); } catch (e) {} } VST.video = null; vsStudioRender(); }
+async function vstPickVideo(input) {
+    const f = input.files[0]; input.value = ''; if (!f) return;
+    if (!vsStudioWho() || vsStudioWho().t === 'fan') { alert('Hanya artis yang bisa mengunggah video.'); return; }
+    if (!/^video\//.test(f.type)) { alert('Pilih file video.'); return; }
+    if (f.size > MAX_VIDEO_MB * 1048576) { alert('Video terlalu besar. Maksimal ' + MAX_VIDEO_MB + ' MB (sekitar 30–60 detik). Kompres dulu ya.'); return; }
+    const info = await inspectVideo(f);
+    VST.video = { file: f, url: URL.createObjectURL(f), thumb: info.thumb || '', orient: info.orientation }; VST.kind = info.orientation === 'portrait' ? 'reel' : 'video';
+    vsStudioRender();
+}
+async function vsFitPhotos(arr) {
+    let q = .8, out = arr.slice();
+    for (let k = 0; k < 5; k++) { if (out.reduce((s, x) => s + x.length, 0) <= 880000) return out; q -= .1; out = await Promise.all(arr.map(x => vsShrink(x, 760, 760, q))); }
+    return out;
+}
+async function vstPublish() {
+    const w = vsStudioWho(); if (!w || VST.busy) return; if (!vstHasContent()) return;
+    const text = VSP.text.trim().slice(0, 500), sp = VSP.sp;
+    if (VSP.url.trim() && !sp) { alert('Link Spotify tidak dikenali. Hapus atau perbaiki linknya.'); return; }
+    VST.busy = 'Mengirim…'; VST.pct = null; vstSync(); const go = $id('vstGo'); if (go) go.textContent = VST.busy;
+    try {
+        if (w.t === 'fan') {
+            const u = VAUTH.user;
+            const doc = { uid: u.uid, name: vsFanName().slice(0, 60) || 'Penggemar', av: (vsProf().av || ''), groupId: '', text, photos: VSP.photos.slice(0, VS_FAN_PHOTOS), likes: 0, ts: Date.now() };
+            if (sp) doc.spotify = { type: sp.type, id: sp.id, url: sp.url, title: String(sp.title || '').slice(0, 200), artist: String(sp.artist || '').slice(0, 200), cover: String(sp.cover || '').slice(0, 300) };
+            const id = 'fp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            await window.loreviaDoc.set('verseFanPosts', id, doc);
+            VSF.posts = [Object.assign({}, doc, { id, _id: id, fan: true, _liked: false })].concat(VSF.posts || []);
+            if (sp) VS.autoPid = id;
+            VS.tab = 'fans';
+        } else {
+            const isA = w.t === 'artist', o = w.o;
+            let video = null;
+            if (VST.video) {
+                VST.busy = 'Mengunggah 0%'; vstSync(); const g2 = $id('vstGo'); if (g2) g2.textContent = VST.busy;
+                const mid = 'vv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+                const b64 = await readFileB64(VST.video.file);
+                const n = await window.loreviaMedia.put(mid, b64, (d, t) => { VST.pct = Math.round(d / t * 100); VST.busy = 'Mengunggah ' + VST.pct + '%'; const g3 = $id('vstGo'); if (g3) g3.textContent = VST.busy; const pr = document.querySelector('.vs-st-pr i'); if (pr) pr.style.width = VST.pct + '%'; });
+                video = { mid, chunks: n, mime: VST.video.file.type || 'video/mp4', kind: VST.kind, orient: VST.video.orient, thumb: VST.video.thumb };
+            }
+            const photos = VSP.photos.length ? await vsFitPhotos(VSP.photos) : [];
+            const post = { id: 'vp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), authorType: isA ? 'artist' : 'group', authorId: o.id, groupId: isA ? (o.groupId || '') : o.id, text, photos,
+                exclusive: !!VST.exclusive, price: VST.exclusive ? VST.price : 0, ts: Date.now(), likes: 0 };
+            if (video) post.video = video;
+            if (sp) { const c = VS_SPC[sp.type + '_' + sp.id] || {}; post.spotify = { type: sp.type, id: sp.id, url: sp.url, title: String(sp.title || c.title || '').slice(0, 200), artist: String(sp.artist || c.artist || '').slice(0, 200), cover: String(sp.cover || c.cover || '').slice(0, 300) }; VS.autoPid = post.id; }
+            appData.versePosts.unshift(post);
+            await commitAdminChange('Postingan terbit!');
+            VS.tab = 'me'; VS.stab = 'post';
+        }
+        VSP.text = ''; VSP.photos = []; VSP.url = ''; VSP.sp = null; VSP.spState = ''; VST.video = null; VST.exclusive = false; VST.showMusic = false;
+        VST.busy = ''; vsStudioClose(); renderView(); vsScrollTop();
+    } catch (e) { VST.busy = ''; alert('Postingan gagal dikirim: ' + (vsAuthErr ? vsAuthErr(e) : (e.message || e))); const g4 = $id('vstGo'); if (g4) { g4.disabled = false; g4.textContent = 'Terbitkan'; } }
+}
+// ---------- Video pada postingan & Reels ----------
+function vsVideoItem(p) { return { data: 'fs:' + p.video.mid, chunks: p.video.chunks || 1, fileType: p.video.mime || 'video/mp4' }; }
+function vsVideoBlock(p) {
+    const v = p.video; return `<div class="vs-vid ${v.orient === 'portrait' ? 'por' : ''}" id="vid_${p.id}" onclick="vsVidPlay('${p.id}')">${v.thumb ? `<img src="${escHtml(v.thumb)}" alt="">` : '<i class="ph"></i>'}
+        <span class="vs-vid-play">${VS_ICON.play}</span>${v.kind === 'reel' ? '<em class="vs-vid-tag">Reels</em>' : ''}<button type="button" class="vs-dl" onclick="event.stopPropagation(); vsDlVideo('${p.id}')" aria-label="Unduh video">${VS_ICON.dl}</button><span class="vs-vid-ld"></span></div>`;
+}
+async function vsVidPlay(pid) {
+    const p = (appData.versePosts || []).find(x => x.id === pid), box = $id('vid_' + pid); if (!p || !p.video || !box || box.dataset.on) return; box.dataset.on = '1';
+    const ld = box.querySelector('.vs-vid-ld');
+    try {
+        const url = await mediaUrl(vsVideoItem(p), (d, t) => { if (ld) ld.textContent = Math.round(d / t * 100) + '%'; });
+        const vd = document.createElement('video'); vd.src = url; vd.controls = true; vd.playsInline = true; vd.autoplay = true; box.querySelectorAll('img,.ph,.vs-vid-play,.vs-vid-ld,.vs-vid-tag').forEach(e => e.remove()); box.prepend(vd); box.onclick = null; vd.play().catch(() => {});
+    } catch (e) { delete box.dataset.on; if (ld) ld.textContent = ''; alert('Video gagal dimuat: ' + (e.message || e)); }
+}
+const VSR = { muted: true, io: null };
+function vsReelsList() { return (appData.versePosts || []).filter(p => p.video && p.authorType === 'artist' && !vsLocked(p)).sort((a, b) => b.ts - a.ts); }
+function vsReelsHtml() {
+    const l = vsReelsList();
+    return `${vsSubHead('Reels', "vsTab('home')")}${l.length ? `<div class="vs-reels" id="vsReels">${l.map(p => { const a = vsArtist(p.authorId) || {}; return `<section class="vs-reel" data-pid="${p.id}">
+        <div class="vs-reel-v">${p.video.thumb ? `<img src="${escHtml(p.video.thumb)}" alt="">` : ''}<span class="vs-vid-ld"></span></div>
+        <div class="vs-reel-rail"><button type="button" class="vs-like ${p._liked ? 'on' : ''}" onclick="vsLike('${p.id}')">${p._liked ? VS_ICON.heart : VS_ICON.heartO}<span id="vsl_${p.id}">${(p.likes || 0).toLocaleString('id-ID')}</span></button>
+          <button type="button" onclick="vsReelCm('${p.id}')">${VS_ICON.chat}</button><button type="button" onclick="vsDlVideo('${p.id}')">${VS_ICON.dl}</button><button type="button" onclick="vsReelMute()" class="vsr-m">${VSR.muted ? VS_ICON.mute : VS_ICON.sound}</button></div>
+        <div class="vs-reel-i"><button type="button" onclick="vsOpenArtist('${p.authorId}')">${vsAv(a.photo, a.name, 'sm')}<b>${escHtml(a.name || '')}${VS_VF}</b></button><p>${escHtml(p.text || '')}</p></div></section>`; }).join('')}</div>` : '<p class="vs-empty">Belum ada Reels dari artis.</p>'}`;
+}
+function vsReelCm(pid) { vsModal(`<div id="vcm_${pid}" hidden></div>`); vsComments(pid); }
+function vsReelMute() { VSR.muted = !VSR.muted; document.querySelectorAll('.vs-reel video').forEach(v => { v.muted = VSR.muted; }); document.querySelectorAll('.vsr-m').forEach(b => { b.innerHTML = VSR.muted ? VS_ICON.mute : VS_ICON.sound; }); }
+async function vsReelLoad(sl) {
+    if (sl.dataset.ld) { const v = sl.querySelector('video'); if (v) { v.muted = VSR.muted; v.play().catch(() => {}); } return; } sl.dataset.ld = '1';
+    const p = (appData.versePosts || []).find(x => x.id === sl.dataset.pid); if (!p) return; const ld = sl.querySelector('.vs-vid-ld');
+    try {
+        const url = await mediaUrl(vsVideoItem(p), (d, t) => { if (ld) ld.textContent = Math.round(d / t * 100) + '%'; });
+        const vd = document.createElement('video'); vd.src = url; vd.loop = true; vd.playsInline = true; vd.muted = VSR.muted; vd.setAttribute('playsinline', ''); sl.querySelector('.vs-reel-v').prepend(vd); vd.onclick = () => { vd.paused ? vd.play() : vd.pause(); };
+        if (sl.classList.contains('cur')) vd.play().catch(() => {}); if (ld) ld.textContent = '';
+    } catch (e) { delete sl.dataset.ld; if (ld) ld.textContent = '!'; }
+}
+function vsReelsInit() {
+    const box = $id('vsReels'); if (VSR.io) { VSR.io.disconnect(); VSR.io = null; } if (!box || !('IntersectionObserver' in window)) return;
+    VSR.io = new IntersectionObserver(es => es.forEach(e => { const sl = e.target; if (e.isIntersecting && e.intersectionRatio > .6) { document.querySelectorAll('.vs-reel.cur').forEach(x => { if (x !== sl) { x.classList.remove('cur'); const v = x.querySelector('video'); if (v) v.pause(); } }); sl.classList.add('cur'); vsReelLoad(sl); } else { sl.classList.remove('cur'); const v = sl.querySelector('video'); if (v) v.pause(); } }), { root: box, threshold: [0, .6] });
+    box.querySelectorAll('.vs-reel').forEach(s => VSR.io.observe(s));
+}
+// ---------- Unduh foto/video dengan watermark Lorevia Verse ----------
+let _wmImg = null;
+function vsWmLoad() { return _wmImg || (_wmImg = new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = LV_WM; })); }
+async function vsWmDraw(ctx, w, h) {
+    const lg = await vsWmLoad(), s = Math.round(Math.min(w, h) * .1), pad = Math.round(s * .45);
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = s * .18; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+    ctx.font = '700 ' + Math.round(s * .46) + 'px Poppins, "Segoe UI", Arial, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.95)';
+    const tx = w - pad, ty = h - pad - s / 2; ctx.fillText('Lorevia Verse', tx, ty);
+    const tw = ctx.measureText('Lorevia Verse').width; if (lg) ctx.drawImage(lg, tx - tw - s * 1.08, h - pad - s, s, s); ctx.restore();
+}
+function vsSaveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
+function vsLoadImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+async function vsDlPhoto(pid, idx) {
+    const p = (appData.versePosts || []).find(x => x.id === pid); if (!p || !(p.photos || [])[idx]) return;
+    try {
+        const im = await vsLoadImg(p.photos[idx]), c = document.createElement('canvas'), k = Math.max(1, 1440 / Math.max(im.naturalWidth, im.naturalHeight)); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+        const x = c.getContext('2d'); x.drawImage(im, 0, 0, c.width, c.height); await vsWmDraw(x, c.width, c.height);
+        c.toBlob(b => vsSaveBlob(b, 'lorevia-verse-' + pid + '-' + (idx + 1) + '.jpg'), 'image/jpeg', .92);
+    } catch (e) { alert('Foto gagal diunduh.'); }
+}
+function vsDlOv(msg) { let o = $id('vsDlOv'); if (!msg) { if (o) o.remove(); return; } if (!o) { o = document.createElement('div'); o.id = 'vsDlOv'; o.className = 'vs-dlov'; document.body.appendChild(o); } o.innerHTML = '<div><span class="vs-spin"></span><b>' + msg + '</b><small>Jangan tutup halaman ini</small></div>'; }
+async function vsDlVideo(pid) {
+    const p = (appData.versePosts || []).find(x => x.id === pid); if (!p || !p.video) return;
+    if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { alert('Browser ini belum mendukung unduh video berwatermark. Pakai Chrome terbaru.'); return; }
+    try {
+        vsDlOv('Mengambil video… 0%');
+        const url = await mediaUrl(vsVideoItem(p), (d, t) => vsDlOv('Mengambil video… ' + Math.round(d / t * 100) + '%'));
+        const v = document.createElement('video'); v.src = url; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
+        await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('video rusak')); });
+        const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)), W = Math.max(2, Math.round(v.videoWidth * k / 2) * 2), H = Math.max(2, Math.round(v.videoHeight * k / 2) * 2);
+        const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), out = c.captureStream(30);
+        let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); const src = ac.createMediaElementSource(v), dst = ac.createMediaStreamDestination(); src.connect(dst); dst.stream.getAudioTracks().forEach(t => out.addTrack(t)); } catch (e) {}
+        const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], mt = types.find(t => MediaRecorder.isTypeSupported(t)) || '';
+        const rec = new MediaRecorder(out, mt ? { mimeType: mt, videoBitsPerSecond: 3500000 } : {}), parts = []; rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+        const done = new Promise(r => { rec.onstop = r; }); rec.start(500);
+        const lg = await vsWmLoad(); let stop = false;
+        const draw = async () => { if (stop) return; x.drawImage(v, 0, 0, W, H); await vsWmDraw(x, W, H); vsDlOv('Menambah watermark… ' + Math.min(99, Math.round(v.currentTime / Math.max(.1, v.duration) * 100)) + '%'); requestAnimationFrame(draw); };
+        v.onended = () => { stop = true; setTimeout(() => rec.stop(), 300); };
+        if (ac && ac.state === 'suspended') await ac.resume(); await v.play(); draw(); await done;
+        const ext = /mp4/.test(rec.mimeType || mt) ? 'mp4' : 'webm'; vsSaveBlob(new Blob(parts, { type: rec.mimeType || mt || 'video/webm' }), 'lorevia-verse-' + pid + '.' + ext);
+        try { ac && ac.close(); } catch (e) {} vsDlOv('');
+    } catch (e) { vsDlOv(''); alert('Video gagal diunduh: ' + (e.message || e)); }
+}
+// ---------- Live idol (siaran langsung peer-to-peer; sinyal lewat Firestore) ----------
+const VSLV = { lives: [], at: 0, host: null, view: null, sig: '' };
+const VS_LIVE_FRESH = 50000, VS_LIVE_MAX = 12;
+async function vsLiveRefresh(force) {
+    if (!window.loreviaDoc || (!force && Date.now() - VSLV.at < 8000)) return; VSLV.at = Date.now();
+    try {
+        const rows = await window.loreviaDoc.where('verseLives', 'state', 'live'); VSLV.lives = rows.filter(r => Date.now() - (r.hb || 0) < VS_LIVE_FRESH);
+        const sg = VSLV.lives.map(l => l.liveId).sort().join(','); if (sg !== VSLV.sig) { VSLV.sig = sg; if (VS.tab === 'home' && !VSLV.view && !VSLV.host && !VS.artistId) renderView(); }
+    } catch (e) {}
+}
+function vsStoryRow() {
+    const artists = (appData.verseArtists || []).filter(a => vsFollowing(a.id)).sort((a, b) => vsStoriesOf(b.id).length - vsStoriesOf(a.id).length);
+    const lv = (VSLV.lives || []).map(l => ({ l, a: vsArtist(l.artistId) })).filter(x => x.a);
+    return (lv.length ? `<div class="vs-lvs"><h4>${VS_ICON.live} Sedang Live</h4><div class="vs-row">${lv.map(x => `<button type="button" class="vs-lvc" onclick="vsLiveWatch('${x.a.id}')"><span class="vs-lvc-av">${vsAv(x.a.photo, x.a.name, 'lg')}<em>LIVE</em></span><b>${escHtml(x.a.name.split(' ')[0])}</b><small>${escHtml(x.l.title || '')}</small></button>`).join('')}</div></div>` : '')
+        + `<div class="vs-row vs-stories"><button type="button" class="vs-circle on" onclick="vsTab('artists')"><span class="vs-av lg bub star">${VS_ICON.star}</span><span>Semua</span></button>${artists.map(vsArtistCircle).join('')}</div>`;
+}
+function vsQuick() {
+    const q = (t, ico, l, fn) => `<button type="button" onclick="${fn || "vsTab('" + t + "')"}"><span>${VS_ICON[ico]}</span><em>${l}</em></button>`;
+    return `<div class="vs-quick">${q('music', 'note', 'Musik')}${q('reels', 'reel', 'Reels')}${q('live', 'live', 'Live', 'vsLiveTile()')}${q('board', 'star', 'Billboard')}${q('store', 'bag', 'Store')}${q('vote', 'heart', 'Vote')}${q('letter', 'mail', 'Surat')}${q('chats', 'chat', 'Chat')}</div>`;
+}
+function vsLiveTile() { const l = (VSLV.lives || [])[0]; if (l) vsLiveWatch(l.artistId); else { vsLiveRefresh(true); alert('Belum ada idol yang sedang live. Cek lagi nanti ya!'); } }
+function vsLiveEl() { let e = $id('vsLive'); if (!e) { e = document.createElement('div'); e.id = 'vsLive'; e.className = 'vs-live'; document.body.appendChild(e); document.body.classList.add('vs-noscroll'); } return e; }
+function vsLiveUi(mode) {
+    const e = vsLiveEl(), host = mode === 'host', aid = host ? VSLV.host.aid : VSLV.view.aid, a = vsArtist(aid) || {}, live = host ? { title: VSLV.host.title } : VSLV.view.live;
+    e.innerHTML = `<video id="vslVid" playsinline autoplay ${host ? 'muted' : ''} class="${host ? 'mir' : ''}"></video>
+      <div class="vs-l-off" id="vslOff">${vsAv(a.photo, a.name, 'lg')}<b id="vslMsg">Menghubungkan…</b></div>
+      <div class="vs-l-wm"><img src="${LV_WM}" alt=""><span>LOREVIA VERSE</span></div>
+      <div class="vs-l-top"><span class="vs-l-who">${vsAv(a.photo, a.name, 'sm')}<span><b>${escHtml(a.name || '')}${VS_VF}</b><small>${escHtml(live.title || '')}</small></span></span>
+        <span class="vs-l-tag">LIVE</span><span class="vs-l-n" id="vslN">${VS_ICON.eye} 0</span><button type="button" class="vs-l-x" onclick="${host ? 'vsLiveEnd()' : 'vsLiveLeave()'}" aria-label="Tutup">${VS_ICON.close}</button></div>
+      <div class="vs-lsp" id="vslSp"></div><div class="vs-l-chat" id="vslChat"></div>
+      <div class="vs-l-bar">${host ? `<div class="vs-l-ctl"><button type="button" id="vslCam" onclick="vsLiveCam()">${VS_ICON.camOn}</button><button type="button" id="vslMic" onclick="vsLiveMic()">${VS_ICON.mic}</button><button type="button" onclick="vsLiveFlip()">${VS_ICON.flip}</button></div>` : ''}
+        <div class="vs-l-in"><input id="vslIn" maxlength="200" enterkeyhint="send" autocomplete="off" placeholder="Tulis komentar…" onkeydown="if(event.key==='Enter')vsLiveSend()"><button type="button" onclick="vsLiveSend()" aria-label="Kirim">${VS_ICON.send}</button></div></div>`;
+    if (host) { const v = $id('vslVid'); v.srcObject = VSLV.host.stream; v.play().catch(() => {}); vsLiveSt(''); }
+    vsLivePaint(); vsLiveChatPaint();
+}
+function vsLiveSt(msg) { const o = $id('vslOff'), m = $id('vslMsg'); if (!o) return; const H = VSLV.host; const off = H ? !H.cam : false; o.classList.toggle('on', !!msg || off); if (m) m.textContent = msg || (off ? 'Kamera dimatikan' : ''); }
+function vsLivePaint() {
+    const V = VSLV.view; if (!V) return; const o = $id('vslOff'), m = $id('vslMsg'); if (!o) return;
+    const t = { connecting: 'Menghubungkan…', failed: 'Koneksi gagal. Ketuk untuk coba lagi.', full: 'Siaran sedang penuh. Komentar tetap bisa dibaca.', ended: 'Live telah berakhir.' };
+    const camOff = V.live && V.live.cam === false, msg = t[V.state] || (camOff ? 'Kamera idol dimatikan' : '');
+    o.classList.toggle('on', !!msg); if (m) m.textContent = msg; o.onclick = V.state === 'failed' ? vsLiveConnect : null;
+    const n = $id('vslN'); if (n) n.innerHTML = VS_ICON.eye + ' ' + ((V.live && V.live.viewers) || 0);
+}
+function vsLiveCount() { const H = VSLV.host; if (!H) return; H.viewers = Object.values(H.pcs).filter(x => x.pc.connectionState === 'connected').length; const n = $id('vslN'); if (n) n.innerHTML = VS_ICON.eye + ' ' + H.viewers; }
+async function vsLiveStart() {
+    const me = vsSession(); if (!me) { alert('Live hanya untuk akun artis.'); return; }
+    if (VSLV.host) { vsLiveUi('host'); return; }
+    if (!navigator.mediaDevices || !window.RTCPeerConnection) { alert('Browser ini belum mendukung live.'); return; }
+    const title = prompt('Judul live:', 'Live bareng ' + me.name); if (title === null) return;
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: { ideal: 24 } }, audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { alert('Kamera/mikrofon tidak bisa diakses: ' + (e.message || e) + '\nIzinkan akses kamera & mikrofon lalu coba lagi.'); return; }
+    const t0 = Date.now(), liveId = me.id + '_' + t0.toString(36);
+    const H = VSLV.host = { id: liveId, aid: me.id, title: title.trim().slice(0, 80) || 'Live', stream, pcs: {}, cam: true, mic: true, facing: 'user', t0, viewers: 0, chat: [], seen: {}, spot: [] };
+    try {
+        await window.loreviaDoc.set('verseLives', me.id, { artistId: me.id, groupId: me.groupId || '', liveId, title: H.title, state: 'live', ts: t0, hb: t0, cam: true, mic: true, viewers: 0 });
+    } catch (e) { stream.getTracks().forEach(t => t.stop()); VSLV.host = null; alert('Live gagal dimulai: ' + vsAuthErr(e)); return; }
+    H.unSig = window.loreviaDoc.watch('verseLiveSig', [['liveId', liveId], ['artistId', me.id]], ch => ch.forEach(c => { if (c.type !== 'removed' && c.data.offer && !c.data.answer && !c.data.full) vsLiveAnswer(c.data); }));
+    H.unChat = window.loreviaDoc.watch('verseLiveChat', [['liveId', liveId]], ch => vsLiveChatIn(ch.filter(c => c.type === 'added').map(c => c.data)));
+    H.timer = setInterval(vsLiveBeat, 15000); vsLiveUi('host');
+}
+async function vsLiveAnswer(sig) {
+    const H = VSLV.host; if (!H) return; const key = sig.uid, old = H.pcs[key];
+    if (old && old.offer === sig.offer) return; if (old) { try { old.pc.close(); } catch (e) {} delete H.pcs[key]; }
+    if (Object.keys(H.pcs).length >= VS_LIVE_MAX) { try { await window.loreviaDoc.merge('verseLiveSig', sig._id, { full: true }); } catch (e) {} return; }
+    try {
+        const pc = new RTCPeerConnection(VS_ICE); H.pcs[key] = { pc, offer: sig.offer };
+        H.stream.getTracks().forEach(t => { const s = pc.addTrack(t, H.stream); if (t.kind === 'video') { try { const q = s.getParameters(); q.encodings = [{ maxBitrate: 650000 }]; s.setParameters(q); } catch (e) {} } });
+        pc.onconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(pc.connectionState) && H.pcs[key] && H.pcs[key].pc === pc) delete H.pcs[key]; vsLiveCount(); };
+        await pc.setRemoteDescription({ type: 'offer', sdp: sig.offer }); await pc.setLocalDescription(await pc.createAnswer()); await vsGather(pc);
+        await window.loreviaDoc.merge('verseLiveSig', sig._id, { answer: pc.localDescription.sdp, ats: Date.now() });
+    } catch (e) { console.warn('[Live] jawab gagal', e); delete H.pcs[key]; }
+}
+function vsLiveBeat() { const H = VSLV.host; if (!H) return; vsLiveCount(); window.loreviaDoc.merge('verseLives', H.aid, { hb: Date.now(), viewers: H.viewers, cam: H.cam, mic: H.mic }).catch(() => {}); }
+function vsLiveCam() { const H = VSLV.host; if (!H) return; H.cam = !H.cam; H.stream.getVideoTracks().forEach(t => { t.enabled = H.cam; }); const b = $id('vslCam'); if (b) { b.innerHTML = H.cam ? VS_ICON.camOn : VS_ICON.camOff; b.classList.toggle('off', !H.cam); } vsLiveSt(''); vsLiveBeat(); }
+function vsLiveMic() { const H = VSLV.host; if (!H) return; H.mic = !H.mic; H.stream.getAudioTracks().forEach(t => { t.enabled = H.mic; }); const b = $id('vslMic'); if (b) { b.innerHTML = H.mic ? VS_ICON.mic : VS_ICON.micOff; b.classList.toggle('off', !H.mic); } vsLiveBeat(); }
+async function vsLiveFlip() {
+    const H = VSLV.host; if (!H) return; const nf = H.facing === 'user' ? 'environment' : 'user';
+    try {
+        const ns = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nf, width: { ideal: 720 }, height: { ideal: 1280 } } }), nt = ns.getVideoTracks()[0]; nt.enabled = H.cam;
+        Object.values(H.pcs).forEach(x => { const s = x.pc.getSenders().find(z => z.track && z.track.kind === 'video'); if (s) s.replaceTrack(nt); });
+        H.stream.getVideoTracks().forEach(t => { t.stop(); H.stream.removeTrack(t); }); H.stream.addTrack(nt); H.facing = nf; const v = $id('vslVid'); if (v) { v.classList.toggle('mir', nf === 'user'); v.srcObject = H.stream; }
+    } catch (e) { alert('Kamera lain tidak tersedia.'); }
+}
+async function vsLiveEnd() {
+    const H = VSLV.host; if (!H) return; if (!confirm('Akhiri live sekarang?')) return;
+    clearInterval(H.timer); try { H.unSig && H.unSig(); H.unChat && H.unChat(); } catch (e) {}
+    Object.values(H.pcs).forEach(x => { try { x.pc.close(); } catch (e) {} }); H.stream.getTracks().forEach(t => t.stop()); VSLV.host = null;
+    try { await window.loreviaDoc.merge('verseLives', H.aid, { state: 'ended', hb: Date.now(), viewers: 0 }); } catch (e) {}
+    try { const [a, b] = await Promise.all([window.loreviaDoc.where('verseLiveChat', 'liveId', H.id), window.loreviaDoc.where2('verseLiveSig', 'liveId', H.id, 'artistId', H.aid)]); await Promise.all(a.slice(0, 300).map(r => window.loreviaDoc.del('verseLiveChat', r._id).catch(() => {})).concat(b.slice(0, 100).map(r => window.loreviaDoc.del('verseLiveSig', r._id).catch(() => {})))); } catch (e) {}
+    vsLiveClose(); vsLiveRefresh(true);
+}
+function vsLiveClose() { const e = $id('vsLive'); if (e) e.remove(); document.body.classList.remove('vs-noscroll'); }
+async function vsLiveWatch(aid) {
+    if (!VAUTH.user) { alert('Masuk dengan Google dulu untuk menonton live.'); return; }
+    const me = vsSession(); if (me && me.id === aid) { if (VSLV.host) vsLiveUi('host'); return; }
+    let live = (VSLV.lives || []).find(l => l.artistId === aid); try { live = await window.loreviaDoc.get('verseLives', aid) || live; } catch (e) {}
+    if (!live || live.state !== 'live' || Date.now() - (live.hb || 0) > VS_LIVE_FRESH) { alert('Live sudah berakhir.'); vsLiveRefresh(true); return; }
+    vsLiveLeave(true);
+    const V = VSLV.view = { aid, liveId: live.liveId, live, pc: null, chat: [], seen: {}, spot: [], t0: Date.now(), state: 'connecting' };
+    vsLiveUi('view');
+    V.unChat = window.loreviaDoc.watch('verseLiveChat', [['liveId', live.liveId]], ch => vsLiveChatIn(ch.filter(c => c.type === 'added').map(c => c.data)));
+    V.poll = setInterval(vsLivePoll, 4000); vsLiveConnect();
+}
+async function vsLivePoll() {
+    const V = VSLV.view; if (!V) return;
+    try { const d = await window.loreviaDoc.get('verseLives', V.aid); if (!d || d.state !== 'live' || d.liveId !== V.liveId || Date.now() - (d.hb || 0) > VS_LIVE_FRESH + 15000) V.state = 'ended'; else V.live = d; } catch (e) {}
+    vsLivePaint();
+}
+async function vsLiveConnect() {
+    const V = VSLV.view; if (!V) return;
+    try {
+        V.state = 'connecting'; vsLivePaint(); if (V.pc) { try { V.pc.close(); } catch (e) {} }
+        const pc = V.pc = new RTCPeerConnection(VS_ICE); pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' });
+        pc.ontrack = e => { const v = $id('vslVid'); if (v && v.srcObject !== e.streams[0]) { v.srcObject = e.streams[0]; v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); } V.state = 'live'; vsLivePaint(); };
+        pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' && VSLV.view === V) { V.state = 'failed'; vsLivePaint(); } };
+        await pc.setLocalDescription(await pc.createOffer()); await vsGather(pc);
+        const id = V.liveId + '_' + VAUTH.user.uid;
+        await window.loreviaDoc.set('verseLiveSig', id, { liveId: V.liveId, artistId: V.aid, uid: VAUTH.user.uid, offer: pc.localDescription.sdp, answer: '', ts: Date.now() });
+        for (let i = 0; i < 45 && VSLV.view === V && V.pc === pc; i++) {
+            await new Promise(r => setTimeout(r, 1200)); const d = await window.loreviaDoc.get('verseLiveSig', id);
+            if (d && d.full) { V.state = 'full'; vsLivePaint(); return; }
+            if (d && d.answer) { await pc.setRemoteDescription({ type: 'answer', sdp: d.answer }); return; }
+        }
+        if (VSLV.view === V && V.state === 'connecting') { V.state = 'failed'; vsLivePaint(); }
+    } catch (e) { console.warn('[Live] sambung gagal', e); if (VSLV.view === V) { V.state = 'failed'; vsLivePaint(); } }
+}
+function vsLiveLeave(keepUi) {
+    const V = VSLV.view; if (!V) { if (!keepUi) vsLiveClose(); return; }
+    clearInterval(V.poll); try { V.unChat && V.unChat(); } catch (e) {} try { V.pc && V.pc.close(); } catch (e) {}
+    if (VAUTH.user) window.loreviaDoc.del('verseLiveSig', V.liveId + '_' + VAUTH.user.uid).catch(() => {});
+    VSLV.view = null; if (!keepUi) vsLiveClose();
+}
+function vsLiveCtx() { const H = VSLV.host, V = VSLV.view; return H ? { aid: H.aid, id: H.id, S: H, host: true } : V ? { aid: V.aid, id: V.liveId, S: V, host: false } : null; }
+function vsLiveChatIn(rows) {
+    const c = vsLiveCtx(); if (!c) return;
+    rows.forEach(r => { if (c.S.seen[r._id]) return; c.S.seen[r._id] = 1; c.S.chat.push(r); if (r.sub && r.role !== 'artist' && r.ts >= (c.S.t0 || 0) - 1500) c.S.spot.push(r); });
+    c.S.chat.sort((a, b) => a.ts - b.ts); if (c.S.chat.length > 60) c.S.chat = c.S.chat.slice(-60); vsLiveChatPaint(); vsLiveSpotNext();
+}
+function vsLiveChatPaint() {
+    const c = vsLiveCtx(), box = $id('vslChat'); if (!c || !box) return;
+    box.innerHTML = c.S.chat.slice(-8).map(m => `<div class="vs-lm ${m.sub ? 'sub' : ''} ${m.role === 'artist' ? 'idol' : ''}">${vsAv(m.av, m.name, 'xs')}<span><b>${escHtml(m.name || '')}${m.sub ? '<u>Pelanggan</u>' : ''}${m.role === 'artist' ? '<u class="i">Idol</u>' : ''}</b>${escHtml(m.text)}</span></div>`).join('');
+    box.scrollTop = box.scrollHeight;
+}
+function vsLiveSpotNext() {
+    const c = vsLiveCtx(); if (!c || c.S.spBusy || !c.S.spot.length) return; const m = c.S.spot.shift(), el = $id('vslSp'); if (!el) return; c.S.spBusy = true;
+    el.innerHTML = `<div class="vs-lsp-c">${vsAv(m.av, m.name, 'lg')}<div><small>PELANGGAN · ${escHtml(m.name || '')}</small><p>${escHtml(m.text)}</p></div></div>`; el.classList.add('on');
+    setTimeout(() => { el.classList.remove('on'); setTimeout(() => { c.S.spBusy = false; vsLiveSpotNext(); }, 450); }, 6500);
+}
+async function vsLiveSend() {
+    const c = vsLiveCtx(), inp = $id('vslIn'); if (!c || !inp || !VAUTH.user) return; const text = inp.value.trim().slice(0, 200); if (!text) return; inp.value = '';
+    const me = vsSession(), ts = Date.now(), id = 'lc_' + ts.toString(36) + Math.random().toString(36).slice(2, 5);
+    const doc = { liveId: c.id, artistId: c.aid, uid: VAUTH.user.uid, name: (me ? me.name : vsFanName() || 'Penggemar').slice(0, 60), av: vsMyAv(), text, role: me ? 'artist' : 'fan', sub: me ? false : !!vsSubActive(c.aid), ts };
+    vsLiveChatIn([Object.assign({ _id: id }, doc)]);
+    try { await window.loreviaDoc.set('verseLiveChat', id, doc); } catch (e) { alert('Komentar gagal: ' + vsAuthErr(e)); }
+}
+window.addEventListener('beforeunload', () => { const H = VSLV.host; if (H && window.loreviaDoc) { try { window.loreviaDoc.merge('verseLives', H.aid, { state: 'ended' }); } catch (e) {} } });
 
 
 // ======== Halaman: medpart ========
