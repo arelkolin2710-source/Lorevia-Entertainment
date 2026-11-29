@@ -1,5 +1,5 @@
 // POST /api/pay-webhook  (alamat ini juga dikirim sebagai callback_url saat membuat QRIS; bisa juga ditempel di Portal Janspayment > Default Callback URL)
-// Verifikasi: X-Signature = sha256=HMAC-SHA256(timestamp + "." + rawBody, JANS_WEBHOOK_SECRET). Lalu dicek ulang ke /gateaway/payment/check (status paid) sebelum langganan diaktifkan.
+// Verifikasi: X-Signature = sha256=HMAC-SHA256(timestamp + "." + rawBody, JANS_WEBHOOK_SECRET). Lalu dicek ulang ke /gateway/payment/check (status paid) sebelum langganan diaktifkan.
 const crypto = require('crypto');
 const { getDoc, setDoc } = require('./_fb');
 const DAY = 86400000;
@@ -29,7 +29,7 @@ module.exports = async (req, res) => {
     if (prov && ord.ref && ord.ref !== prov) return res.status(400).end(JSON.stringify({ error: 'ref' }));
     // konfirmasi ulang langsung ke Janspayment (kebal dari webhook palsu / data lama)
     const base = String(process.env.JANS_BASE_URL || 'https://janspayment.com').replace(/\/+$/, '');
-    const cr = await fetch(base + '/gateaway/payment/check', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify({ payment_id: ord.ref || prov }) });
+    const cr = await fetch(base + '/gateway/payment/check', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify({ payment_id: ord.ref || prov }) });
     const c = await cr.json().catch(() => ({})), cd = c.data || c;
     if (!(cd.paid === true || (cd.payment && cd.payment.status === 'paid'))) { if ((cd.cancelled || cd.expired) && ord.status === 'pending') { ord.status = 'expired'; await setDoc('verseOrders', orderId, ord); } return res.status(200).end('{}'); }
     if (cd.payment && Number(cd.payment.amount) && Number(cd.payment.amount) < ord.amount) return res.status(400).end(JSON.stringify({ error: 'amount' }));
