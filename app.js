@@ -3160,7 +3160,7 @@ function renderVSubsSec() {
     if (vsubRows === null) { vsubRows = []; window.loreviaDoc.recent('verseSubs', 300).then(r => { vsubRows = r; renderView(); }).catch(() => { vsubRows = []; }); }
     const now = Date.now(), act = vsubRows.filter(r => r.end > now).length, pays = vsubRows.reduce((s, r) => s + (r.n || 0), 0);
     return cardBox(`<h4 class="font-serif text-lg font-bold text-gold-400">Langganan chat &amp; call</h4>
-        <p class="text-[11px] text-gray-400">Penggemar membayar Rp10.000 / 30 hari lewat QRIS dinamis. Pembayaran dideteksi otomatis oleh server (webhook Janspayment) dan langganan aktif tanpa persetujuan tim &mdash; tidak ada tombol &quot;sudah bayar&quot;. Daftar ini hanya untuk memantau.</p>
+        <p class="text-[11px] text-gray-400">Penggemar membayar Rp10.000 / 30 hari lewat QRIS dinamis. Pembayaran dideteksi otomatis oleh server (webhook Kaskuy QRIS) dan langganan aktif tanpa persetujuan tim &mdash; tidak ada tombol &quot;sudah bayar&quot;. Daftar ini hanya untuk memantau.</p>
         <div class="grid grid-cols-3 gap-2 text-center"><div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700"><b class="text-gold-400 text-lg">${vsubRows.length}</b><p class="text-[10px] text-gray-400">Pelanggan</p></div><div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700"><b class="text-gold-400 text-lg">${act}</b><p class="text-[10px] text-gray-400">Aktif</p></div><div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700"><b class="text-gold-400 text-lg">Rp${(pays * 10000).toLocaleString('id-ID')}</b><p class="text-[10px] text-gray-400">Total pembayaran</p></div></div>
         ${listBox(vsubRows.map(r => { const a = (appData.verseArtists || []).find(x => x.id === r.artistId); return `<div class="bg-forest-900/80 p-3 rounded-xl border border-forest-700 flex justify-between items-center gap-3 text-sm"><div class="min-w-0"><p class="font-bold text-gold-400 truncate">${escHtml(r.name || 'Penggemar')} &rarr; ${escHtml(a ? a.name : r.artistId)}</p><p class="text-[11px] text-gray-400">${r.n}&times; bayar &middot; aktif sampai ${new Date(r.end).toLocaleDateString('id-ID')} ${r.end > now ? '' : '(berakhir)'}</p></div></div>`; }).join(''))}
         <button type="button" class="${A_BTN}" onclick="vsubRows = null; renderView()">Muat ulang</button>`);
@@ -4713,16 +4713,38 @@ function vsCarScroll(el) {
     const dots = el.nextElementSibling;
     if (dots && dots.classList.contains('vs-dots')) [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
 }
+// [F-LIKE] 1 akun = 1 suka per postingan (dicatat di server: verseLikes/{uid}_{postId}) + 1 perangkat = 1 suka (dikunci di perangkat)
+function vsDevId() { try { let d = localStorage.getItem('lorevia_dev'); if (!d) { d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); localStorage.setItem('lorevia_dev', d); } return d; } catch (e) { return 'd0'; } }
 async function vsLike(id) {
     const p = vsFindPost(id); if (!p) return;
-    p._liked = !p._liked; p.likes = Math.max(0, (p.likes || 0) + (p._liked ? 1 : -1));
-    const pre = p.fan ? 'fp_' : 'vp_';
-    try { const L = vsLikedSet(); if (p._liked) L[pre + id] = 1; else delete L[pre + id]; localStorage.setItem('lorevia_liked', JSON.stringify(L)); } catch (e) {}
-    const btn = document.querySelector('#post_' + id + ' .vs-like');
-    if (btn) { btn.classList.toggle('on', p._liked); btn.innerHTML = (p._liked ? VS_ICON.heart : VS_ICON.heartO) + '<span id="vsl_' + id + '">' + p.likes.toLocaleString('id-ID') + '</span>'; }
-    if (window.uiSound) window.uiSound('pop');
-    if (window.loreviaBump) window.loreviaBump(p.fan ? 'verseFanPosts' : 'versePosts', id, 'likes', p._liked ? 1 : -1);
+    if (!VAUTH.user) { alert('Masuk dulu untuk menyukai postingan. Satu akun hanya bisa menyukai satu kali.'); return; }
+    if (vsSession() && !p.fan) { alert('Akun artis/grup tidak bisa menyukai postingan artis.'); return; }
+    if (VSLK.busy[id]) return; VSLK.busy[id] = 1;
+    const uid = VAUTH.user.uid, pre = p.fan ? 'fp_' : 'vp_', key = pre + id, rid = uid + '_' + key;
+    const L = vsLikedSet(); let add = null;
+    try {
+        if (L[key] && L[key] !== uid && L[key] !== 1) { alert('Perangkat ini sudah menyukai postingan ini (satu perangkat hanya satu suka).'); return; }
+        if (L[key]) {                                   // batal suka
+            try { await window.loreviaDoc.del('verseLikes', rid); } catch (e) {}
+            delete L[key]; add = -1;
+        } else {
+            let ex = null; try { ex = await window.loreviaDoc.get('verseLikes', rid); } catch (e) {}
+            if (ex) { L[key] = uid; add = 0; }          // sudah pernah suka di perangkat lain: tandai saja, tidak menambah hitungan
+            else {
+                try { await window.loreviaDoc.set('verseLikes', rid, { uid: uid, postId: key, k: p.fan ? 'f' : 'p', ts: Date.now(), dev: vsDevId() }); }
+                catch (e) { alert('Suka gagal dicatat. Coba lagi.'); return; }
+                L[key] = uid; add = 1;
+            }
+        }
+        try { localStorage.setItem('lorevia_liked', JSON.stringify(L)); } catch (e) {}
+        p._liked = !!L[key]; p.likes = Math.max(0, (p.likes || 0) + add);
+        const btn = document.querySelector('#post_' + id + ' .vs-like');
+        if (btn) { btn.classList.toggle('on', p._liked); btn.innerHTML = (p._liked ? VS_ICON.heart : VS_ICON.heartO) + '<span id="vsl_' + id + '">' + p.likes.toLocaleString('id-ID') + '</span>'; }
+        if (window.uiSound) window.uiSound('pop');
+        if (add && window.loreviaBump) window.loreviaBump(p.fan ? 'verseFanPosts' : 'versePosts', id, 'likes', add);
+    } finally { delete VSLK.busy[id]; }
 }
+const VSLK = { busy: {} };
 
 async function vsPlayPost(id) {
     const p = (appData.versePosts || []).find(x => x.id === id); if (!p || !p.audio) return;
@@ -5515,8 +5537,9 @@ function vsScoreOf(a) {
     const st = VSB.byArtist[a.id] || { active: 0, total: 0 }, ach = vsAchv(a, likes, posts.length, st);
     return { a, likes, posts: posts.length, active: st.active, total: st.total, ach, score: st.active * 50 + st.total * 10 + likes + posts.length * 3 + ach.length * 25 };
 }
-function vsBoard() { return (appData.verseArtists || []).map(vsScoreOf).sort((x, y) => y.score - x.score || x.a.name.localeCompare(y.a.name)); }
-function vsArtistRank(id) { const b = vsBoard(), i = b.findIndex(x => x.a.id === id); return i >= 0 && b[i].score > 0 ? i + 1 : 0; }
+// [F-BB] artis dengan 0 suka tidak boleh masuk peringkat (Top 1-3 dst.); mereka ditaruh di bawah tanpa nomor peringkat
+function vsBoard() { return (appData.verseArtists || []).map(vsScoreOf).sort((x, y) => ((y.likes > 0) - (x.likes > 0)) || y.score - x.score || x.a.name.localeCompare(y.a.name)); }
+function vsArtistRank(id) { const b = vsBoard(), i = b.findIndex(x => x.a.id === id); return i >= 0 && b[i].likes > 0 && b[i].score > 0 ? i + 1 : 0; }
 function vsArtistLv(id) { const r = vsArtistRank(id); return r === 1 ? 4 : r === 2 || r === 3 ? 3 : r > 0 && r <= 5 ? 2 : 0; }
 function vsAchv(a, likes, nPosts, st) {
     const L = [];
@@ -5536,9 +5559,9 @@ function vsBoardHtml() {
         body = fans.length ? fans.map((f, i) => { const lv = vsTier(f.n); return `<div class="vs-bd-row vs-glass"><span class="vs-rn ${i < 3 ? 'top' : ''}">${i + 1}</span>${vsAv(f.av, f.name, 'sm', lv)}<div><b>${escHtml(f.name || 'Penggemar')} ${vsBadges(lv)}</b><small>${lv ? 'Tier ' + VS_TIERS[lv - 1].name + ' · ' : ''}${f.n} langganan</small></div><em>${f.n * 10}<small>poin</small></em></div>`; }).join('') : '<p class="vs-empty">Belum ada penggemar berlangganan. Jadilah yang pertama!</p>';
     } else if (tab === 'badge') body = vsBadgeLegend();
     else {
-        const top = b.slice(0, 3), mx = Math.max(1, b[0] ? b[0].score : 1);
+        const top = b.filter(x => x.likes > 0).slice(0, 3), mx = Math.max(1, b[0] ? b[0].score : 1);
         const pod = top.length ? `<div class="vs-podium">${[1, 0, 2].filter(i => top[i]).map(i => `<button type="button" class="p${i + 1}" onclick="vsOpenArtist('${top[i].a.id}')"><span class="vs-crown">${i === 0 ? '👑' : ''}</span>${vsAv(top[i].a.photo, top[i].a.name, i === 0 ? 'xl' : 'lg', vsArtistLv(top[i].a.id))}<b>${escHtml(top[i].a.name)}</b><small>${top[i].score.toLocaleString('id-ID')} poin</small><i>${i + 1}</i></button>`).join('')}</div>` : '';
-        body = pod + (b.length ? b.map((r, i) => `<button type="button" class="vs-bd-row vs-glass" onclick="vsOpenArtist('${r.a.id}')"><span class="vs-rn ${i < 3 ? 'top' : ''}">${i + 1}</span>${vsAv(r.a.photo, r.a.name, 'sm', vsArtistLv(r.a.id))}<div><b>${escHtml(r.a.name)}${VS_VF}</b><small>${r.active} fans aktif · ${r.likes.toLocaleString('id-ID')} suka · ${r.ach.length} achievement</small><span class="vs-bar"><i style="width:${Math.max(4, Math.round(r.score / mx * 100))}%"></i></span></div><em>${r.score.toLocaleString('id-ID')}<small>poin</small></em></button>`).join('') : '<p class="vs-empty">Belum ada artis.</p>');
+        body = pod + (b.length ? b.map((r, i) => `<button type="button" class="vs-bd-row vs-glass" onclick="vsOpenArtist('${r.a.id}')"><span class="vs-rn ${i < 3 && r.likes > 0 ? 'top' : ''}">${r.likes > 0 ? i + 1 : '–'}</span>${vsAv(r.a.photo, r.a.name, 'sm', vsArtistLv(r.a.id))}<div><b>${escHtml(r.a.name)}${VS_VF}</b><small>${r.active} fans aktif · ${r.likes.toLocaleString('id-ID')} suka · ${r.ach.length} achievement</small><span class="vs-bar"><i style="width:${Math.max(4, Math.round(r.score / mx * 100))}%"></i></span></div><em>${r.score.toLocaleString('id-ID')}<small>poin</small></em></button>`).join('') : '<p class="vs-empty">Belum ada artis.</p>');
     }
     return `${vsSubHead('Lorevia Billboard', "vsTab('artists')")}<section class="vs-bb vs-glass"><div><small>CHART MINGGUAN</small><b>Artis &amp; fans terbaik<br>di Lorevia Verse</b></div><span>${VS_ICON.trophy}</span></section>
         <div class="vs-pills">${t('artist', 'Chart Artis')}${t('fans', 'Chart Fans')}${t('badge', 'Lencana')}</div>${body}`;
@@ -5924,7 +5947,7 @@ async function vsSubOpen(aid) {
     } catch (e) {
         vsModal(`<div class="vs-pay">${head}<div class="vs-note">${escHtml(e.message || String(e))}</div><p class="vs-mut" style="font-size:.78rem">Langganan hanya aktif lewat pembayaran yang terdeteksi otomatis oleh sistem. Bila pesan ini terus muncul, hubungi admin Lorevia.</p><button type="button" class="vs-pill" onclick="vsSubOpen('${aid}')">Coba lagi</button><button type="button" class="vs-link" onclick="vsSubClose()">Tutup</button></div>`, 'wide'); return;
     }
-    VSQ.order = r.order; VSQ.exp = r.expires || Date.now() + 15 * 60000;
+    VSQ.k = 0; VSQ.order = r.order; VSQ.exp = r.expires || Date.now() + 15 * 60000;
     vsModal(`<div class="vs-pay">${head}<div class="vs-qr"><div class="vs-qr-in">${LV_QR.svg(r.qr)}</div><div class="vs-qr-cap"><b>QRIS</b><span>Lorevia Verse &middot; ${escHtml(r.order)}</span></div></div>
         <ol class="vs-pay-st"><li>Buka DANA / GoPay / OVO / ShopeePay / m-banking lalu scan QRIS</li><li>Nominal <b>${vsRp(r.amount || VS_SUB_PRICE)}</b> terisi otomatis (sudah termasuk kode unik/biaya gateway bila ada)</li><li>Setelah bayar, langganan aktif <b>sendiri</b> &mdash; tidak perlu menekan apa pun</li></ol>
         <div class="vs-pay-wait"><span class="vs-spin"></span><div><b>Menunggu pembayaran…</b><small>Berlaku <span id="vsqT">15:00</span></small></div></div>
@@ -5934,6 +5957,9 @@ async function vsSubOpen(aid) {
     VSQ.poll = setInterval(async () => {
         if (!$id('vsqT')) { vsSubStop(); return; }
         try {
+            if ((VSQ.k = (VSQ.k || 0) + 1) % 2 === 0 && VSQ.order) {   // tiap ~6 detik minta server menanyakan ke Kaskuy (cadangan bila webhook terlambat)
+                try { await fetch('/api/pay-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idToken: await window.loreviaAuth.idToken(), order: VSQ.order }) }); } catch (e) {}
+            }
             const d = await window.loreviaDoc.get('verseSubs', id);
             if (d && (d.n || 0) > before && d.end > Date.now()) { vsSubStop(); d._id = id; VSB.mine = (VSB.mine || []).filter(x => x.artistId !== aid).concat([d]); VSB.all = (VSB.all || []).filter(x => x._id !== id).concat([d]); vsLoadSubsRecalc(); vsSubDone(a, d); }
         } catch (e) {}
@@ -7461,7 +7487,7 @@ function adminOverviewHtml() {
             <div class="adm-cats">${cats.map((c, i) => `<button type="button" class="${i === 0 ? 'dk' : ''}" onclick="switchAdminTab('${c[0]}')"><span>${c[3]}</span><small>${c[1]}</small><b>${c[2]}</b></button>`).join('')}</div>
         </div>
         <div class="adm-col">
-            <div class="adm-dark"><small>Verse &amp; Pembayaran</small><h4>Langganan Rp10.000</h4><p>QRIS otomatis \u00B7 Janspayment</p></div>
+            <div class="adm-dark"><small>Verse &amp; Pembayaran</small><h4>Langganan Rp10.000</h4><p>QRIS otomatis \u00B7 Kaskuy QRIS</p></div>
             <div class="adm-lb"><span>Pesanan terbaru</span></div>
             <div class="adm-list">${recent.length ? recent.map(o => `<div><span>\u{1F4E6}</span><div><b>${esc(o.name || o.buyer || o.id || 'Pesanan')}</b><small>${esc(o.status || '')}</small></div><em>Rp${Number(o.total || 0).toLocaleString('id-ID')}</em></div>`).join('') : '<p>Belum ada pesanan.</p>'}</div>
             <button type="button" class="adm-send" onclick="switchAdminTab('store')">Kelola toko &amp; pesanan</button>

@@ -665,6 +665,24 @@ service cloud.firestore {
     }
 
     // =====================================================================
+    // V21 VERSE: SUKA (1 akun = 1 suka per postingan; dokumen id = uid_postId, tidak bisa dibuat dua kali)
+    // =====================================================================
+    function okLike(id) {
+      return small() && request.auth != null && body().uid == request.auth.uid
+          && body().postId is string && body().postId.size() <= 100 && id == request.auth.uid + '_' + body().postId
+          && body().k in ['p', 'f'] && num('ts') && str('dev', 60)
+          && body().keys().hasOnly(['uid', 'postId', 'k', 'ts', 'dev'])
+          && (body().k == 'f' || !isStaffAccount());
+    }
+    match /verseLikes/{id} {
+      allow get: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow list: if false;
+      allow create: if okLike(id);
+      allow update: if false;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+
+    // =====================================================================
     // S01 PENGATURAN UMUM
     // =====================================================================
     match /settings/{id} {
