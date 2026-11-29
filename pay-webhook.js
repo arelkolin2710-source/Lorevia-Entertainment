@@ -15,7 +15,7 @@ function verify(h, body, secret) {
 module.exports = async (req, res) => {
   res.setHeader('content-type', 'application/json');
   try {
-    const secret = process.env.JANS_WEBHOOK_SECRET, key = process.env.JANS_API_KEY; if (!secret || !key) return res.status(503).end(JSON.stringify({ error: 'JANS_WEBHOOK_SECRET / JANS_API_KEY kosong' }));
+    const secret = process.env.JANS_WEBHOOK_SECRET || 'whsec_27b47be47601625c8d3364b05a9b4d2c959e7c159ac1d939', key = process.env.JANS_API_KEY || 'js_b3cf0d70ba2bfc8de6dce7e608abf081dfb248d556941da3';   // variabel Vercel diutamakan; nilai ini hanya cadangan if (!secret || !key) return res.status(503).end(JSON.stringify({ error: 'JANS_WEBHOOK_SECRET / JANS_API_KEY kosong' }));
     const body = await raw(req);
     if (!verify(req.headers, body, secret)) return res.status(403).end(JSON.stringify({ error: 'signature' }));
     const n = JSON.parse(body || '{}'), e = n.data || n.payment || n;
@@ -29,7 +29,8 @@ module.exports = async (req, res) => {
     if (prov && ord.ref && ord.ref !== prov) return res.status(400).end(JSON.stringify({ error: 'ref' }));
     // konfirmasi ulang langsung ke Janspayment (kebal dari webhook palsu / data lama)
     const base = String(process.env.JANS_BASE_URL || 'https://janspayment.com').replace(/\/+$/, '');
-    const cr = await fetch(base + '/gateway/payment/check', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify({ payment_id: ord.ref || prov }) });
+    const chk = p => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify({ payment_id: ord.ref || prov }) });
+    let cr = await chk('/gateway/payment/check'); if (cr.status === 404) cr = await chk('/gateaway/payment/check');
     const c = await cr.json().catch(() => ({})), cd = c.data || c;
     if (!(cd.paid === true || (cd.payment && cd.payment.status === 'paid'))) { if ((cd.cancelled || cd.expired) && ord.status === 'pending') { ord.status = 'expired'; await setDoc('verseOrders', orderId, ord); } return res.status(200).end('{}'); }
     if (cd.payment && Number(cd.payment.amount) && Number(cd.payment.amount) < ord.amount) return res.status(400).end(JSON.stringify({ error: 'amount' }));

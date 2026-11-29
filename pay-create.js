@@ -6,7 +6,7 @@ const BASE = () => String(process.env.JANS_BASE_URL || 'https://janspayment.com'
 module.exports = async (req, res) => {
   res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store');
   if (req.method !== 'POST') return res.status(405).end(JSON.stringify({ error: 'POST saja' }));
-  const key = process.env.JANS_API_KEY;
+  const key = process.env.JANS_API_KEY || 'js_b3cf0d70ba2bfc8de6dce7e608abf081dfb248d556941da3';   // variabel Vercel diutamakan; kunci ini hanya cadangan
   if (!key) return res.status(503).end(JSON.stringify({ error: 'gateway', message: 'Pembayaran otomatis belum aktif (JANS_API_KEY belum diisi di Vercel).' }));
   try {
     const b = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
@@ -17,7 +17,9 @@ module.exports = async (req, res) => {
     const host = req.headers['x-forwarded-host'] || req.headers.host || '';
     const body = { amount: PRICE, ref: order, note: 'Langganan chat & call 30 hari - Lorevia Verse' };
     if (host) body.callback_url = 'https://' + host + '/api/pay-webhook';
-    const r = await fetch(BASE() + '/gateway/qris/create', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key, 'idempotency-key': order }, body: JSON.stringify(body) });
+    const call = p => fetch(BASE() + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key, 'idempotency-key': order }, body: JSON.stringify(body) });
+    let r = await call('/gateway/qris/create');
+    if (r.status === 404) r = await call('/gateaway/qris/create');   // cadangan: sebagian halaman Janspayment menulis 'gateaway'
     const txt = await r.text(); let j = {}; try { j = JSON.parse(txt); } catch (e) {}
     const d = j.data || {};
     if (j.success === false || !d.payment_id || !d.qr_string) throw new Error('Janspayment: ' + (j.message || j.error || ('HTTP ' + r.status + ' ' + txt.slice(0, 140))));
