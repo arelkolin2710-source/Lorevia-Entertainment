@@ -4531,7 +4531,12 @@ async function vsLoadFan(force) {
     VSF.loading = false;
     if (currentRoute === 'verse' && !document.getElementById('vsModal')?.classList.contains('open')) renderView();
 }
-function vsLikedSet() { try { return JSON.parse(localStorage.getItem('lorevia_liked') || '{}') || {}; } catch (e) { return {}; } }
+function vsLikedSet() {
+    const o = {}, uid = VAUTH.user && VAUTH.user.uid; if (!uid) return o;
+    ((VAUTH.profile && VAUTH.profile.liked) || []).forEach(k => { o[k] = 1; });
+    try { const d = JSON.parse(localStorage.getItem('lorevia_liked') || '{}') || {}; Object.keys(d).forEach(k => { if (d[k] === uid) o[k] = 1; }); } catch (e) {}
+    return o;
+}
 function vsFanName() { const u = VAUTH.user; return (VAUTH.profile && VAUTH.profile.nickname) || (u && (u.name || String(u.email).split('@')[0])) || ''; }
 
 function vsUnlockedList() { try { return JSON.parse(localStorage.getItem('lorevia_vs_unlocked') || '[]') || []; } catch (e) { return []; } }
@@ -4675,7 +4680,8 @@ function vsPostHtml(p) {
         ${locked ? '' : (p.text ? `<p class="vs-text">${escHtml(p.text)}</p>${vsTrBtn(p.text)}` : '')}
         ${media}
         <div class="vs-foot"><div class="vs-acts"><button type="button" class="vs-like ${p._liked ? 'on' : ''}" onclick="vsLike('${p.id}')">${p._liked ? VS_ICON.heart : VS_ICON.heartO}<span id="vsl_${p.id}">${(p.likes || 0).toLocaleString('id-ID')}</span></button>
-        <button type="button" class="vs-like" onclick="vsComments('${p.id}')">${VS_ICON.chat}<span>Komentar</span></button></div>
+        <button type="button" class="vs-like" onclick="vsComments('${p.id}')">${VS_ICON.chat}<span>Komentar</span></button>
+        <button type="button" class="vs-like vs-sv ${vsSavedSet()[p.id] ? 'on' : ''}" onclick="vsSaveToggle('${p.id}',this)" aria-label="Simpan">${VS_ICON.star}<span>${vsSavedSet()[p.id] ? 'Tersimpan' : 'Simpan'}</span></button></div>
         ${owner ? `<span class="vs-own"><button type="button" onclick="vsToggleExclusive('${p.id}')">${p.exclusive ? 'Jadikan publik' : 'Jadikan eksklusif'}</button><button type="button" onclick="vsDeletePost('${p.id}')">Hapus</button></span>` : ''}
         ${mineFan ? `<span class="vs-own"><button type="button" onclick="vsDeletePost('${p.id}')">Hapus</button></span>` : ''}</div>
     <div class="vs-cm" id="vcm_${p.id}" hidden></div></article>`;
@@ -4717,33 +4723,45 @@ function vsCarScroll(el) {
 function vsDevId() { try { let d = localStorage.getItem('lorevia_dev'); if (!d) { d = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); localStorage.setItem('lorevia_dev', d); } return d; } catch (e) { return 'd0'; } }
 async function vsLike(id) {
     const p = vsFindPost(id); if (!p) return;
-    if (!VAUTH.user) { alert('Masuk dulu untuk menyukai postingan. Satu akun hanya bisa menyukai satu kali.'); return; }
+    if (!VAUTH.user) { alert('Masuk dulu untuk menyukai postingan.'); return; }
     if (vsSession() && !p.fan) { alert('Akun artis/grup tidak bisa menyukai postingan artis.'); return; }
     if (VSLK.busy[id]) return; VSLK.busy[id] = 1;
-    const uid = VAUTH.user.uid, pre = p.fan ? 'fp_' : 'vp_', key = pre + id, rid = uid + '_' + key;
-    const L = vsLikedSet(); let add = null;
+    const uid = VAUTH.user.uid, key = (p.fan ? 'fp_' : 'vp_') + id;
     try {
-        if (L[key] && L[key] !== uid && L[key] !== 1) { alert('Perangkat ini sudah menyukai postingan ini (satu perangkat hanya satu suka).'); return; }
-        if (L[key]) {                                   // batal suka
-            try { await window.loreviaDoc.del('verseLikes', rid); } catch (e) {}
-            delete L[key]; add = -1;
-        } else {
-            let ex = null; try { ex = await window.loreviaDoc.get('verseLikes', rid); } catch (e) {}
-            if (ex) { L[key] = uid; add = 0; }          // sudah pernah suka di perangkat lain: tandai saja, tidak menambah hitungan
-            else {
-                try { await window.loreviaDoc.set('verseLikes', rid, { uid: uid, postId: key, k: p.fan ? 'f' : 'p', ts: Date.now(), dev: vsDevId() }); }
-                catch (e) { alert('Suka gagal dicatat. Coba lagi.'); return; }
-                L[key] = uid; add = 1;
-            }
-        }
-        try { localStorage.setItem('lorevia_liked', JSON.stringify(L)); } catch (e) {}
-        p._liked = !!L[key]; p.likes = Math.max(0, (p.likes || 0) + add);
-        const btn = document.querySelector('#post_' + id + ' .vs-like');
-        if (btn) { btn.classList.toggle('on', p._liked); btn.innerHTML = (p._liked ? VS_ICON.heart : VS_ICON.heartO) + '<span id="vsl_' + id + '">' + p.likes.toLocaleString('id-ID') + '</span>'; }
+        const dev = vsDevMap(), mine = vsLikedSet();
+        if (!mine[key] && dev[key] && dev[key] !== uid) { alert('Perangkat ini sudah dipakai menyukai postingan ini oleh akun lain (1 perangkat = 1 suka).'); return; }
+        const add = mine[key] ? -1 : 1;
+        // simpan di akun (otomatis terdeteksi di HP / browser mana pun); gagal simpan tidak menampilkan error
+        let arr = ((VAUTH.profile && VAUTH.profile.liked) || []).filter(k => k !== key);
+        if (add > 0) arr.push(key); arr = arr.slice(-400);
+        if (add > 0) dev[key] = uid; else delete dev[key];
+        try { localStorage.setItem('lorevia_liked', JSON.stringify(dev)); } catch (e) {}
+        VAUTH.profile = Object.assign({}, VAUTH.profile || {}, { liked: arr });
+        window.loreviaDoc.merge && window.loreviaDoc.merge('verseProfiles', uid, { liked: arr, uid: uid, ts: Date.now() }).catch(() => {});
+        p._liked = add > 0; p.likes = Math.max(0, (p.likes || 0) + add);
+        vsLikeRefresh(id, p);
+        if (add > 0) vsHeartBurst(id);
         if (window.uiSound) window.uiSound('pop');
-        if (add && window.loreviaBump) window.loreviaBump(p.fan ? 'verseFanPosts' : 'versePosts', id, 'likes', add);
+        if (window.loreviaBump) { try { window.loreviaBump(p.fan ? 'verseFanPosts' : 'versePosts', id, 'likes', add); } catch (e) {} }
     } finally { delete VSLK.busy[id]; }
 }
+function vsLikeRefresh(id, p) {
+    document.querySelectorAll('#post_' + id + ' .vs-like:first-child, .vs-reel[data-pid="' + id + '"] .vs-like').forEach(btn => {
+        btn.classList.toggle('on', !!p._liked);
+        btn.innerHTML = (p._liked ? VS_ICON.heart : VS_ICON.heartO) + '<span id="vsl_' + id + '">' + (p.likes || 0).toLocaleString('id-ID') + '</span>';
+    });
+}
+function vsHeartBurst(id) {
+    const host = document.querySelector('#post_' + id + ' .vs-like') || document.querySelector('.vs-reel[data-pid="' + id + '"] .vs-like'); if (!host) return;
+    const r = host.getBoundingClientRect();
+    for (let i = 0; i < 6; i++) {
+        const h = document.createElement('span'); h.className = 'vs-burst'; h.textContent = ['💗', '💖', '✨', '💕'][i % 4];
+        h.style.left = (r.left + r.width / 2) + 'px'; h.style.top = (r.top) + 'px';
+        h.style.setProperty('--dx', (Math.random() * 90 - 45) + 'px'); h.style.setProperty('--dy', (-60 - Math.random() * 60) + 'px');
+        document.body.appendChild(h); setTimeout(() => h.remove(), 900);
+    }
+}
+function vsDevMap() { try { return JSON.parse(localStorage.getItem('lorevia_liked') || '{}') || {}; } catch (e) { return {}; } }
 const VSLK = { busy: {} };
 
 async function vsPlayPost(id) {
@@ -5030,7 +5048,7 @@ function vsEditProfile() {
     vsModal(`<h3>Edit profil</h3><div class="vs-form">
         <div class="vs-ep-cover" id="vepCover" ${p.cover ? `style="background-image:url('${escHtml(p.cover)}')"` : ''}><label class="vs-ep-btn">${VS_ICON.cam}<span>Ganti sampul</span><input type="file" accept="image/*" hidden onchange="vepCover(this)"></label></div>
         <div class="vs-ep-av"><span id="vepAv">${vsAv(vsMyPhoto(), vsFanName(), 'xl')}</span><label class="vs-ep-btn sm">${VS_ICON.cam}<span>Ganti foto profil</span><input type="file" accept="image/*" hidden onchange="vepPhoto(this)"></label></div>
-        ${p.username ? `<small class="vs-mut">Username: <b>@${escHtml(p.username)}</b> (tidak bisa diubah)</small>` : ''}
+        ${p.username ? `<small class="vs-mut">Username: <b>@${escHtml(p.username)}</b> · <a href="#" onclick="event.preventDefault(); vsUnameSheet()" style="color:var(--pk);font-weight:700">Ubah</a></small>` : ''}
         <input id="vepNick" maxlength="40" placeholder="Nama panggilan" value="${escHtml(p.nickname || vsFanName())}">
         <textarea id="vepBio" rows="3" maxlength="300" placeholder="Bio singkat">${escHtml(p.bio || '')}</textarea>
         ${p.ph ? `<input id="vepPw" type="password" autocomplete="current-password" placeholder="Sandi akun (konfirmasi)"><button type="button" class="vs-link" style="align-self:flex-start" onclick="vsResetPwSheet()">Lupa sandi?</button>` : ''}
@@ -5218,13 +5236,14 @@ function vsMeHtml() {
     const tab = (k, l) => `<button type="button" class="${VS.ptab === k ? 'on' : ''}" onclick="VS.ptab='${k}'; renderView()">${l}</button>`;
     let body;
     if (VS.ptab === 'media') body = photos.length ? `<div class="vs-pgrid">${photos.map(s => `<span><img src="${escHtml(s)}" alt="" loading="lazy"></span>`).join('')}</div>` : '<p class="vs-empty">Belum ada foto.</p>';
+    else if (VS.ptab === 'saved') { const SV = vsSavedSet(), sv = vsAllPosts().filter(x => SV[x.id]); body = sv.length ? sv.map(vsPostHtml).join('') : '<p class="vs-empty">Belum ada yang disimpan. Ketuk ★ Simpan di postingan atau Reels.</p>'; }
     else if (VS.ptab === 'likes') body = liked.length ? liked.map(vsPostHtml).join('') : '<p class="vs-empty">Belum ada postingan yang kamu sukai.</p>';
     else body = mine.length ? mine.map(vsPostHtml).join('') : '<p class="vs-empty">Belum ada postingan. Ketuk tombol + untuk memposting.</p>';
     return `<section class="vs-prof"><div class="vs-pcover" ${p.cover ? `style="background-image:url('${escHtml(p.cover)}')"` : ''}><button type="button" class="vs-round bub" data-drag onclick="vsDrawerOpen()" aria-label="Menu">${VS_ICON.menu}</button></div>
         <div class="vs-pinfo"><div class="vs-pav">${vsAv(vsMyPhoto(), name, 'xl', vsMyLv())}</div><button type="button" class="vs-edit" onclick="vsEditProfile()">Edit Profil</button>
-        <h2>${escHtml(name)} ${vsBadges(vsMyLv())} <span class="vs-hrt">♡</span></h2><small class="vs-mut">${escHtml(handle)}</small><p>${escHtml(p.bio || 'Penggemar Lorevia ♡ selalu bersama idolku!')}</p></div>
+        <h2>${escHtml(name)} ${vsBadges(vsMyLv())} ${p.mood ? `<span class="vs-mood" onclick="vsMoodSheet()">${p.mood}</span>` : '<span class="vs-hrt">♡</span>'}</h2><small class="vs-mut">${escHtml(handle)}</small><p>${escHtml(p.bio || 'Penggemar Lorevia ♡ selalu bersama idolku!')}</p></div>
         <div class="vs-stats vs-glass"><div><b>${mine.length}</b><span>Postingan</span></div><button type="button" onclick="vsFollowSheet()"><b>${vsFollowCount()}</b><span>Mengikuti</span></button><div><b>${(VSL.mine || []).length}</b><span>Surat</span></div></div>
-        <div class="vs-ptabs">${tab('posts', 'Posts')}${tab('media', 'Media')}${tab('likes', 'Likes')}</div></section>${body}${vsInstallBtn()}`;
+        ${vsCheckCard()}<div class="vs-ptabs">${tab('posts', 'Posts')}${tab('media', 'Media')}${tab('likes', 'Likes')}${tab('saved', 'Tersimpan')}</div></section>${body}${vsInstallBtn()}`;
 }
 
 // ---------- Menu samping & Pengaturan ----------
@@ -5849,7 +5868,7 @@ function vsCommunityHtml(g) {
     const artists = (appData.verseArtists || []).filter(a => a.groupId === g.id);
     const posts = vsAllPosts().filter(p => !p.fan && (p.groupId === g.id || (p.authorType === 'group' && p.authorId === g.id) || artists.some(a => a.id === p.authorId)));
     return `${vsSubHead(escHtml(g.name))}
-        <section class="vs-hero vs-glass"><div class="vs-cover" ${g.banner ? `style="background-image:url('${escHtml(g.banner)}')"` : ''}></div><div class="vs-hero-in">${vsAv(g.photo, g.name, 'xl')}<h2>${escHtml(g.name)}</h2><p>${escHtml(g.bio || '')}</p><small>${artists.length} artis · ${posts.length} postingan</small>
+        <section class="vs-hero vs-glass">${g.banner ? `<img class="vs-cover-full" src="${escHtml(g.banner)}" alt="Sampul ${escHtml(g.name)}" onclick="vsViewImg(this.src)">` : '<div class="vs-cover"></div>'}<div class="vs-hero-in">${vsAv(g.photo, g.name, 'xl')}<h2>${escHtml(g.name)}</h2><p>${escHtml(g.bio || '')}</p><small>${artists.length} artis · ${posts.length} postingan</small>
         <div class="vs-hero-act">${vsFollowBtn(g.id, true)}<button type="button" class="vs-btn ghost" onclick="VS.letterTo='${g.id}'; vsTab('letter')">Kirim surat</button></div></div></section>
         ${artists.length ? `<h4 class="vs-h">Artis</h4><div class="vs-row">${artists.map(vsArtistCircle).join('')}</div>` : ''}
         <h4 class="vs-h">Postingan</h4>${posts.length ? posts.map(vsPostHtml).join('') : '<p class="vs-empty">Belum ada postingan.</p>'}`;
@@ -5886,10 +5905,12 @@ async function vsPostFan() {
 // ---------- Pill audio Spotify (kecil, berbingkai; putar otomatis saat terlihat) ----------
 function vsMusicCard(sp, pid) {
     const k = sp.type + '_' + sp.id, c = VS_SPC[k] || {}, title = sp.title || c.title || '', artist = sp.artist || c.artist || '', cover = sp.cover || c.cover || '';
-    return `<div class="vs-mc pill" data-pid="${escHtml(pid || '')}" data-uri="spotify:${escHtml(sp.type)}:${escHtml(sp.id)}" data-h="80" data-src="https://open.spotify.com/embed/${escHtml(sp.type)}/${escHtml(sp.id)}">
-        <div class="vs-mc-top"><span class="vs-mc-art">${cover ? `<img src="${escHtml(cover)}" alt="">` : VS_ICON.note}</span>
+    // [F-CHIP] Musik berbentuk pil kecil: ▶ Artis · Judul (ketuk ▶ untuk putar/jeda, ⌄ untuk membuka pemutar Spotify)
+    return `<div class="vs-mc pill chip" data-pid="${escHtml(pid || '')}" data-uri="spotify:${escHtml(sp.type)}:${escHtml(sp.id)}" data-h="80" data-src="https://open.spotify.com/embed/${escHtml(sp.type)}/${escHtml(sp.id)}">
+        <div class="vs-mc-top"><button type="button" class="vs-chip-pl" onclick="vsMcToggle(this)" aria-label="Putar musik"><svg class="i-p" viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M8 5v14l11-7z"/></svg><svg class="i-s" viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+        <span class="vs-mc-art">${cover ? `<img src="${escHtml(cover)}" alt="">` : VS_ICON.note}</span>
         <div class="vs-spm vs-mc-meta" data-k="${escHtml(k)}" data-t="${escHtml(sp.type)}" data-i="${escHtml(sp.id)}" data-u="${escHtml(sp.url)}" ${title ? 'data-done="1"' : ''}><b>${escHtml(title || 'Musik di Spotify')}</b><small class="vs-mc-ar">${artist ? escHtml(artist) : (title ? '' : 'Mendeteksi judul & artis…')}</small></div>
-        <span class="vs-eq"><i></i><i></i><i></i><i></i></span></div>
+        <span class="vs-eq"><i></i><i></i><i></i><i></i></span><button type="button" class="vs-chip-ex" onclick="this.closest('.vs-mc').classList.toggle('open')" aria-label="Buka pemutar">⌄</button></div>
         <div class="vs-mc-host"></div></div>`;
 }
 function vsSpotifyHtml(sp) { return vsMusicCard(sp, ''); }
@@ -6002,7 +6023,7 @@ function renderView_verse() {
     const nb = ([t, ico, label]) => t === 'compose'
         ? `<button type="button" class="vs-nb plus" onclick="vsOpenCompose()" aria-label="Posting"><span class="vs-ni">${VS_ICON.plus}</span></button>`
         : `<button type="button" class="vs-nb ${navOn === t ? 'on' : ''}" onclick="vsTab('${t}')" aria-label="${label}"><span class="vs-ni">${VS_ICON[ico]}</span><em>${label}</em>${t === 'me' && unread ? '<i class="vs-dot"></i>' : ''}</button>`;
-    content.innerHTML = `<div class="vs"><div class="vs-bg"><i></i><i></i><i></i></div>
+    content.innerHTML = `<div class="vs">${vsDecoHtml()}
         ${showTop ? `<div class="vs-top"><button type="button" class="vs-round bub" data-drag onclick="navigate('beranda')" aria-label="Kembali ke situs">${VS_ICON.back}</button>
             <div class="vs-brand"><span>${LOGO_VERSE}</span><b>Lorevia Verse</b></div>
             <div class="vs-top-r"><button type="button" class="vs-round bub" data-drag onclick="vsTab('artists'); setTimeout(function(){var q=document.getElementById('vsQ'); q && q.focus();}, 60)" aria-label="Cari">${VS_ICON.search}</button>
@@ -6386,9 +6407,19 @@ async function vstPublish() {
             if (VST.video) {
                 VST.busy = 'Mengunggah 0%'; vstSync(); const g2 = $id('vstGo'); if (g2) g2.textContent = VST.busy;
                 const mid = 'vv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-                const b64 = await readFileB64(VST.video.file);
+                let vfile = VST.video.file, wmOk = 0, vmime = VST.video.file.type || 'video/mp4';
+                try {
+                    if (window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
+                        const o2 = w.o;
+                        const info = vsWmInfo({ authorType: 'artist', authorId: o2.id, groupId: o2.groupId || '', ts: Date.now() });
+                        const blob = await vsWmEncode(VST.video.url, info, n => { VST.busy = 'Memasang watermark ' + n + '%'; const g5 = $id('vstGo'); if (g5) g5.textContent = VST.busy; const pr = document.querySelector('.vs-st-pr i'); if (pr) pr.style.width = n + '%'; }, MAX_VIDEO_MB);
+                        if (blob.size > 1000 && blob.size <= MAX_VIDEO_MB * 1048576) { vfile = blob; wmOk = 1; vmime = blob.type || vmime; }
+                    }
+                } catch (e) { console.warn('[Verse] watermark saat unggah gagal, pakai video asli', e); }
+                VST.busy = 'Mengunggah 0%'; vstSync();
+                const b64 = await readFileB64(vfile);
                 const n = await window.loreviaMedia.put(mid, b64, (d, t) => { VST.pct = Math.round(d / t * 100); VST.busy = 'Mengunggah ' + VST.pct + '%'; const g3 = $id('vstGo'); if (g3) g3.textContent = VST.busy; const pr = document.querySelector('.vs-st-pr i'); if (pr) pr.style.width = VST.pct + '%'; });
-                video = { mid, chunks: n, mime: VST.video.file.type || 'video/mp4', kind: VST.kind, orient: VST.video.orient, thumb: VST.video.thumb };
+                video = { mid, chunks: n, mime: vmime, kind: VST.kind, orient: VST.video.orient, thumb: VST.video.thumb, wm: wmOk };
             }
             const photos = VSP.photos.length ? await vsFitPhotos(VSP.photos) : [];
             const post = { id: 'vp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), authorType: isA ? 'artist' : 'group', authorId: o.id, groupId: isA ? (o.groupId || '') : o.id, text, photos,
@@ -6418,25 +6449,67 @@ async function vsVidPlay(pid) {
         const vd = document.createElement('video'); vd.src = url; vd.controls = true; vd.playsInline = true; vd.autoplay = true; box.querySelectorAll('img,.ph,.vs-vid-play,.vs-vid-ld,.vs-vid-tag').forEach(e => e.remove()); box.prepend(vd); box.onclick = null; vd.play().catch(() => {});
     } catch (e) { delete box.dataset.on; if (ld) ld.textContent = ''; alert('Video gagal dimuat: ' + (e.message || e)); }
 }
-const VSR = { muted: true, io: null };
-function vsReelsList() { return (appData.versePosts || []).filter(p => p.video && p.authorType === 'artist' && !vsLocked(p)).sort((a, b) => b.ts - a.ts); }
+const VSR = { muted: true, io: null, tab: 'fy' };
+function vsReelsList() {
+    let l = (appData.versePosts || []).filter(p => p.video && p.authorType === 'artist' && !vsLocked(p)).sort((a, b) => b.ts - a.ts);
+    if (VSR.tab === 'fo') l = l.filter(p => vsFollowing(p.authorId));
+    return l;
+}
+// [F-REELS] Reels layar penuh ala TikTok (khusus video artis): tab Untuk Kamu / Mengikuti, rel aksi di kanan, info di kiri bawah
+function vsReelTags(t) { return (String(t || '').match(/#[\p{L}\p{N}_]+/gu) || []).slice(0, 4); }
 function vsReelsHtml() {
-    const l = vsReelsList();
-    return `${vsSubHead('Reels', "vsTab('home')")}${l.length ? `<div class="vs-reels" id="vsReels">${l.map(p => { const a = vsArtist(p.authorId) || {}; return `<section class="vs-reel" data-pid="${p.id}">
-        <div class="vs-reel-v">${p.video.thumb ? `<img src="${escHtml(p.video.thumb)}" alt="">` : ''}<span class="vs-vid-ld"></span></div>
-        <div class="vs-reel-rail"><button type="button" class="vs-like ${p._liked ? 'on' : ''}" onclick="vsLike('${p.id}')">${p._liked ? VS_ICON.heart : VS_ICON.heartO}<span id="vsl_${p.id}">${(p.likes || 0).toLocaleString('id-ID')}</span></button>
-          <button type="button" onclick="vsReelCm('${p.id}')">${VS_ICON.chat}</button><button type="button" onclick="vsDlVideo('${p.id}')">${VS_ICON.dl}</button><button type="button" onclick="vsReelMute()" class="vsr-m">${VSR.muted ? VS_ICON.mute : VS_ICON.sound}</button></div>
-        <div class="vs-reel-i"><button type="button" onclick="vsOpenArtist('${p.authorId}')">${vsAv(a.photo, a.name, 'sm')}<b>${escHtml(a.name || '')}${VS_VF}</b></button><p>${escHtml(p.text || '')}</p></div></section>`; }).join('')}</div>` : '<p class="vs-empty">Belum ada Reels dari artis.</p>'}`;
+    const l = vsReelsList(), SV = vsSavedSet();
+    return `<div class="vs-rl"><div class="vs-rl-top"><button type="button" class="vs-rl-back" onclick="vsTab('home')" aria-label="Kembali">${VS_ICON.back}</button>
+        <button type="button" class="${VSR.tab === 'fo' ? 'on' : ''}" onclick="vsReelTab('fo')">Mengikuti</button><button type="button" class="${VSR.tab === 'fy' ? 'on' : ''}" onclick="vsReelTab('fy')">Untuk Kamu</button></div>
+    ${l.length ? `<div class="vs-reels" id="vsReels">${l.map(p => { const a = vsArtist(p.authorId) || {}, g = vsGroup(p.groupId || a.groupId) || {}, tg = vsReelTags(p.text), cap = String(p.text || '').replace(/#[\p{L}\p{N}_]+/gu, '').trim();
+        const sp = p.spotify ? ((p.spotify.artist ? p.spotify.artist + ' · ' : '') + (p.spotify.title || 'Musik')) : ('Suara asli · ' + (a.name || ''));
+        return `<section class="vs-reel" data-pid="${p.id}">
+        <div class="vs-reel-v" ondblclick="vsReelDbl('${p.id}',event)">${p.video.thumb ? `<img src="${escHtml(p.video.thumb)}" alt="">` : ''}<span class="vs-vid-ld"></span><span class="vs-rl-pp">${VS_ICON.play}</span></div>
+        <div class="vs-reel-rail">
+          <div class="vs-rl-av"><button type="button" onclick="vsOpenArtist('${p.authorId}')">${vsAv(a.photo, a.name, 'md')}</button>${vsFollowing(p.authorId) ? '' : `<em onclick="vsToggleFollow('${p.authorId}');this.remove()">+</em>`}</div>
+          <button type="button" class="vs-like ${p._liked ? 'on' : ''}" onclick="vsLike('${p.id}')">${p._liked ? VS_ICON.heart : VS_ICON.heartO}<span id="vsl_${p.id}">${(p.likes || 0).toLocaleString('id-ID')}</span></button>
+          <button type="button" onclick="vsReelCm('${p.id}')">${VS_ICON.chat}<span>Komentar</span></button>
+          <button type="button" class="${SV[p.id] ? 'on' : ''}" onclick="vsSaveToggle('${p.id}',this)">${VS_ICON.star}<span>${SV[p.id] ? 'Tersimpan' : 'Simpan'}</span></button>
+          <button type="button" onclick="vsSharePost('${p.id}')">${VS_ICON.send || VS_ICON.chev}<span>Bagikan</span></button>
+          <button type="button" onclick="vsDlVideo('${p.id}')">${VS_ICON.dl}<span>Unduh</span></button>
+          <button type="button" onclick="vsReelMute()" class="vsr-m">${VSR.muted ? VS_ICON.mute : VS_ICON.sound}</button>
+          <span class="vs-rl-disc">${a.photo ? `<img src="${escHtml(a.photo)}" alt="">` : VS_ICON.note}</span></div>
+        <div class="vs-reel-i"><button type="button" onclick="vsOpenArtist('${p.authorId}')"><b>@${escHtml(String(a.name || '').replace(/\s+/g, '').toLowerCase())}${VS_VF}</b>${g.name ? `<small>${escHtml(g.name)}</small>` : ''}</button>
+          ${cap ? `<p>${escHtml(cap)}</p>` : ''}${tg.length ? `<div class="vs-rl-tg">${tg.map(t => `<i>${escHtml(t)}</i>`).join('')}</div>` : ''}
+          <div class="vs-rl-snd">${VS_ICON.note}<span>${escHtml(sp)}</span></div><small class="vs-rl-ago">${vsAgo(p.ts)}</small></div>
+        <div class="vs-rl-bar"><i></i></div></section>`; }).join('')}</div>` : `<p class="vs-empty vs-rl-empty">${VSR.tab === 'fo' ? 'Belum ada Reels dari artis yang kamu ikuti.' : 'Belum ada Reels dari artis.'}</p>`}</div>`;
+}
+function vsReelTab(t) { VSR.tab = t; renderView(); }
+function vsReelDbl(pid, ev) {
+    const p = vsFindPost(pid); if (p && !p._liked) vsLike(pid);
+    const r = ev.currentTarget.getBoundingClientRect(), h = document.createElement('span'); h.className = 'vs-dbl'; h.textContent = '💗'; h.style.left = (ev.clientX - r.left) + 'px'; h.style.top = (ev.clientY - r.top) + 'px'; ev.currentTarget.appendChild(h); setTimeout(() => h.remove(), 800);
+}
+// [F-SIMPAN] Tandai postingan favorit; tersimpan di akun & muncul di Profil → tab Tersimpan
+function vsSavedSet() { const o = {}; ((VAUTH.profile && VAUTH.profile.saved) || []).forEach(k => { o[k] = 1; }); return o; }
+async function vsSaveToggle(id, btn) {
+    if (!VAUTH.user) { alert('Masuk dulu untuk menyimpan postingan.'); return; }
+    let arr = ((VAUTH.profile && VAUTH.profile.saved) || []).slice(), on = arr.indexOf(id) < 0;
+    arr = arr.filter(k => k !== id); if (on) arr.push(id); arr = arr.slice(-300);
+    VAUTH.profile = Object.assign({}, VAUTH.profile || {}, { saved: arr });
+    if (btn) { btn.classList.toggle('on', on); const sp = btn.querySelector('span'); if (sp) sp.textContent = on ? 'Tersimpan' : 'Simpan'; }
+    vsToast(on ? 'Disimpan ke profil ✔' : 'Dihapus dari tersimpan');
+    try { window.loreviaDoc.merge('verseProfiles', VAUTH.user.uid, { saved: arr, uid: VAUTH.user.uid, ts: Date.now() }).catch(() => {}); } catch (e) {}
+}
+// [F-BAGIKAN] Bagikan tautan postingan (menu bagikan HP, atau salin tautan)
+async function vsSharePost(id) {
+    const url = location.origin + location.pathname + '#verse', p = vsFindPost(id), t = 'Lihat postingan di Lorevia Verse';
+    try { if (navigator.share) { await navigator.share({ title: t, text: (p && p.text || '').slice(0, 80), url }); return; } } catch (e) { return; }
+    try { await navigator.clipboard.writeText(url); vsToast('Tautan disalin ✔'); } catch (e) { prompt('Salin tautan:', url); }
 }
 function vsReelCm(pid) { vsModal(`<div id="vcm_${pid}" hidden></div>`); vsComments(pid); }
 function vsReelMute() { VSR.muted = !VSR.muted; document.querySelectorAll('.vs-reel video').forEach(v => { v.muted = VSR.muted; }); document.querySelectorAll('.vsr-m').forEach(b => { b.innerHTML = VSR.muted ? VS_ICON.mute : VS_ICON.sound; }); }
 async function vsReelLoad(sl) {
-    if (sl.dataset.ld) { const v = sl.querySelector('video'); if (v) { v.muted = VSR.muted; v.play().catch(() => {}); } return; } sl.dataset.ld = '1';
+    if (sl.dataset.ld) { const v = sl.querySelector('video'); if (v) { v.muted = VSR.muted; if (vsPrefs().autoVideo) { v.play().catch(() => {}); sl.classList.remove('paused'); } } return; } sl.dataset.ld = '1';
     const p = (appData.versePosts || []).find(x => x.id === sl.dataset.pid); if (!p) return; const ld = sl.querySelector('.vs-vid-ld');
     try {
         const url = await mediaUrl(vsVideoItem(p), (d, t) => { if (ld) ld.textContent = Math.round(d / t * 100) + '%'; });
-        const vd = document.createElement('video'); vd.src = url; vd.loop = true; vd.playsInline = true; vd.muted = VSR.muted; vd.setAttribute('playsinline', ''); sl.querySelector('.vs-reel-v').prepend(vd); vd.onclick = () => { vd.paused ? vd.play() : vd.pause(); };
-        if (sl.classList.contains('cur')) vd.play().catch(() => {}); if (ld) ld.textContent = '';
+        const vd = document.createElement('video'); vd.src = url; vd.loop = true; vd.playsInline = true; vd.muted = VSR.muted; vd.setAttribute('playsinline', ''); sl.querySelector('.vs-reel-v').prepend(vd); vd.onclick = () => { vd.paused ? vd.play() : vd.pause(); sl.classList.toggle('paused', vd.paused); }; vd.ontimeupdate = () => { const b = sl.querySelector('.vs-rl-bar i'); if (b && vd.duration) b.style.width = (vd.currentTime / vd.duration * 100) + '%'; };
+        if (sl.classList.contains('cur') && vsPrefs().autoVideo) vd.play().catch(() => {}); else if (!vsPrefs().autoVideo) sl.classList.add('paused'); if (ld) ld.textContent = '';
     } catch (e) { delete sl.dataset.ld; if (ld) ld.textContent = '!'; }
 }
 function vsReelsInit() {
@@ -6447,13 +6520,39 @@ function vsReelsInit() {
 // ---------- Unduh foto/video dengan watermark Lorevia Verse ----------
 let _wmImg = null;
 function vsWmLoad() { return _wmImg || (_wmImg = new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = LV_WM; })); }
+const LV_LSC = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCACMAPADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD41sNH3YyK6jTdE4Hy1paXohfb8tdlpHh5n2jb+lee5HG2YFloRAB21t2nh/IB2fpXb6b4ZyoyldDZ+Fuh2fpWLmYuRwFn4dORlDj6VuWnhzGPkrvLXw30Gz9K2LXw1t5K5/CsHMwlI4ex8OnI+Xiun03w4MD5a6e18PgEYWuj0zQxkZWsJTMHMwtK8OAqPkr0HRPh7LJEkk+20jIyPMGXYey/44rf8N6BFYRJdSqDIeY1Yfd/2vr6Vr3F3jOTz71zSqHPKZlx+DtJt1+drmYj0KIP5Go5/D+kAcwXJHtOo/8AZKszX+3vj3qjPehgfmH51lzsyc2QPo+jp/y7XJH/AF8L/wDEVRudO0fB2W1yD73C/wDxFSXF5kHBH51lT3bHJ7j3pczMXNkd1p2knpb3IP8A18L/APEVl3WmaSQc29xn/ruP/iKfcXjd+Kz7i9JB7/jTTZi5soXej6W2QsNwD7zA/wDstc3qvhe3lyYZXRvSQAj8x/hW7c3mCev0rOuLst/ga1TZnzs4DV9Ba3yHXHoR0NcreabljxXqGous0ZVhuU9q5m809dxAH0rojJmkajOBl0jJPFQtoo/u1250sMelTJou4j5eK3UjsjM8+Oieq01tD/2f0r0k+HCf4aG8NkD7tVzGznoeaf2EWGNvFRal4bSLT4JAvzu8gJ+m3/E16TLoZRSAtQXuij+zkRhlkJb8+v8ASp5zmlVs0eH6jopXPy1zGo6XjPFey6ro2c4WuL1bR9u75a3jM6oVLnld9YbQeK52+tevFej6pp2AeK5TUrHbn5a6Ys7oSufTmh+HQ+35a9C0PwrkDCVb8NaAG2fLmvVfDXhOS4aNI4jI7EBVUZJPoBXHKZpKRzWj+ECwBKfpXTWvhEBRlMV6vovgCDT4lbUZCJP+faEjI/3m6D6DNbsdvZ2XEFnAg7HZub82ya5ZVDmlM8dg8KKg+6D9Kup4c2r93j6V6s92QPvY9hxVOe/fn94wH1rBzMJTPPItFCHhc/hWvpmmKZRuT5F5b/Ctya+k52yt/wB9VTmvWI+Zyx9zWTlc53It3F168VmXNzuOfSq893z1zmqE9zk8GszJyuSyz88nNVJp8gioJZ8A1Wab3ppEMkeUVSnlHNOkfdVaTJ607EMp3ByTWbckCtC4yOlZl10J71SRizNuXBzxWXdPgHFX7jLE1k3b44rRIyZRnmOCM1TYh3APQ1Ncg43Dn1qGPBYbua1S0AuWlgrv0rfsNBEpHy1Q0qKJnUng16n4OsdKnYfaJjGQM9OtO510nfQ5mLwviLmM49cVBP4bwuQua92sLLzIxHZi38o/xpiRx+BIqjqfhG3UsPtG6djkrKmxifx4qpXSO5wdj5/vNGEGdy8+lY1xp/3sr145717FrfhGSKRt8Z/EVx2paC0WcjisVK5504tvU8j1fRioJwNp6GuL1fSBhvl5r2vUNMGGBXI+lcdrejwIDucQ/Xmt4zsEKnK7M8K1nS9u7iuG1e027uK9o17TbYs4N5GB/wBc2P8AIV5p4isooSwSVZvcKR/Ou6DuevRlc++/B/h3zXiVELOxACgckntXveh6PB4WsvLjCnUHXE04/g9UQ/zPf6Vynw50mO1hkv2UFosRw+zkct+A/UiuqmmAGAa8ycy5THyz44zx71n3N+EPynNVry7ySAcgVj3d5jvWFzllIvz6kc5yB7VSn1ViDkj8qx7i9x1P0qjNe4B3HHtSOdzNiXVD6j8qqS6kT6flWFNfZYDPemm7yOtFjPmua73hIOSKqSXOSeaoG6Ld6aZN3Wiwyy02aOtQx8mrMaUbDItppsi5FXkjBp7WW1dz/IPTuahshmDcRYOazrm3Zs8H8q3rpkTO1QPfqaw7+4LZGfzppmLMO7VkyNjZ+lYt0hBORj61sXcoINY97MQODW6M2jOmYDpTIsA54qK4l25/nUEc4zjd+FaoSOisZAGBOMV1+k3wXB4FefW1zjFb2n33Tmg3gz1LTNXMYG1sfQ10lpr8kq7JWEyH+GTmvLLLUCMYNb9jqZOOaLHZGZ6bDcW00Eccg3wyHYHbkxN2GfSuf8TeFDblwy4NV9O1lYoZFJBDjHPqOhrp/EWsR3Pw/tb6TDXLsbTOecr1P/fOPzpONzaymjwbxMq225Y+MdWFeT+I7gBnPX3r0fxffj5wDgV5D4iugS3NawiYRp6nE6/dEF/SvOtanyW5rs/EE455rz/V5Mlq7oI9ClGx+u3h5Rb+HrEDgurSH6k/4AU67n2o3PJ4qGzfy9Msh6QLVS7mJ78ZrxG9TllIp3lwRWPdXeM5q3eTdawb2YNkZ68UHPJkb3W5t54HYe1Ubm5znFRSznv0qlPccdeKaOdsJJyHXnPNOFzx1rPluASMdM03z+lMlbmok2e9WkfIGOay4H3Cr9uxJFI2TNO3j3Yq/FDntVWzXJFdJpNojN5jgFE5+p7Cs2yrEdvYC1jEkn+sIyqnsPX61m6hNjPOa2NSmJ3HNczqEuQecVC1IloZd3OSTWBqEg3E5zWjezHmsO8m4OTWyRztmZdvycfzrJuyd2dxAq7c3IDEd6zbhw+a2SsZmdcsQ2OtUZGPbqKuXDYY+lUJAc+3Y1qh3L9ldlwFY4YfrWxZ3O1hzXLKdjAg8ita1uNwDUMadjsbS+JwCa2bXUCgBzXE214VPWtW2vPMVhnHy9/qKhmvMdcmuBOC4H1NWdV8XMfDlvYsfljuJZevqqD+hrhprkMBzzmsjUtXYoVLYAoibU6j2K/ibVfMZjmvMPEN7nca6HXNTJ3DPFcBrd5u3DNdkEd8NTm9aud+ea4fVZsk10WsXP3ua4/UZ8k811xR3QR+wkUuLG0A/wCeKfyqldycE1Orf6JbcYxCn8qp3Ryhr53qeTLcyL2XrWHdSEH8a1L4EdawL6Uoa0SMJMozzcdeaoTyk0SyhhnNZ89weR2q0jAe84DDJ5pySg9Kznky4ye9TxNjHNBKepsW7HHWtW0fpWFby9BWrazDIFJmyZ0dn2NdbaMINNjGMM/zn+n6VxNrPgDmunnugsSDd0UD9K55blpkOozYBNcxfy5JxWneXPmHGetYF3JgHnmmjOTuZt9JwfWufvpCc81r3b7s5rBv3JJVeT61vExZh3V1/pezqAMfjUMrH61NNZHJOCT61DsZD8/X1rUzsVmQkc9arvESDgdOa0/J3jj9KVrUrjA5NVcZiPFg1LaFkYr261be2I6ikSDa/pTAswN3NXYLjbv5z8v9RWcPl6GpIH278nt/WpC5cafew9c1zeqXWN2T3rWkm+YY7VyOsXRG7J7mqitTWG5ha1eZB5rh9Xuz81bur3Zy3NcVq11yea7YI9emYer3BOTXKX8+Qea2tTuNwbmuYvpM5rqiejA/aZLQmztcj/lin8qo3VqQp4xXYW2lmTTbIhesCc/hVHUNL2JyO9eA4anmyps891GLg8c1yupqUya77WbIpu4rh9ZjKqxI4FVY46iscnI+4emKoTy7SQeanklBU461RcNIxHTuSegFNHHchaTdKuPWrcLHIyc1QlcchQce/f3q7aN5qg4x6im0I0IZSDwK0LeYrzVCNcCrMXHOahmiNy2ucAdq1zqPmRDntXJi62jFSpqQiUhjletZONx3sa895sOc96yLi665NQT6pGwPzg+xrNuLzncWBB9DTUSGye4mEnX9arCASnbgD3qH7SJDVu2YMcd60sIjk0nA+7z6VRk0gMx3D8K7a2t1fTvOb74OwH37fpVWSyD9FoTK5Tkv7NWMYVAPoKhks9p5rq5NOC9qqT6cShIX2qrk8pyL2jHkDiovs/PPvXSyWBUVRubZYkJxyeBTuJo5+ZCnSoFkILZ9P61fukxWZO4VTVogJWAwR1ritZlzv59a6p5SCMGuJ1qXcXwccmritTaG5yWsSkFua4zVJetdTqsoAbNcZqsuS2K7Yo9ekc9qM2M81zl7NnPNbGoyEk1zt5J1rqielA/oN0DTlutA098ceSB+RIqrrmj7LfIXoetavwyvI9R8O+TkF4GIx7Hkf1rc1bT1ntpI+MkcfWuJ09LlypJo8K1uy+9xXnmvWJIbjj0r2PXrLYXBGD0xXnet2W7dxXHJHj1YHjp093uHhxsKk5LcAD1qtPAT+7UHaD17t712+p6S1x90YwcnA61Wg0Mv1HNZHnOGpxy6Uz9RmrMWksgyuQfau6t/DTPjC1q2/hJiPuZplqk2efR2c4A+QH8KGhnU/dAr01PCDbeUIqvP4UZc/uz+VKxXsmeXzSTR9EU1QlurjuFr0PUPDRQElMfhXP3+hkKeKZlKDRxVzfTpyFXP41SOqTM3zKMfWt+900xZ4rBu7Yqx4ppGLQ+HVEZwudjHse9b+m3AZwD1riLiPDc1q+H9WzcLDKx3fwse/tTaBHqmnhprXyf4S4fP0BH9a1E007eBmpPA2iXOvRP9k8mQxYLq0oVgD3x1I967qHwo9rjzmUn+6n+NZtWO2NNyVzgm0kvnIxjr7VBPpe0YA4r0C70oHKhdo9qyZtMK5HWs2JwscFdaYozxzXL6qoDlVHC8fjXdeILiOzLRrzL0JH8P/wBeuA1S4G4gHAq4nPNWOevjjNYl2wCkVrX8oJPNYlywb+dboxISwPPauD1yfduxxya7O4k8qJ3JwFBNee67cA5wa1itTakrs5TV5/vVx2oy/e5rodXnxkVyWpTYzXbFHsU0YmoSkk1zt5Jkmte/lyawbt+a6Yo9KCP3a+FnjVdIvY/Mb9xKPLk9h2P4V7Je6irplWDKRkEdCK+LPCvi7ayDdXuHhL4hRzWyWd1N8vSOQn7vsfauGUmipSaOr8RhbhmdR856+9efapCCxGK7HUbwMDk8dq5rUGWQHKg+9cEpHmVHdnI3FqoYnFRRRhH5UMPetC8RVY4JFZ8kirkhjn6VjzHE9Gblhe2cJXzIH/4CQa3LbXtMQfNbS/8Ajv8AjXncuoNGe9V5NcdP4T+dUp2GqvKesf8ACTaMinNvPn/gP+NZ974n0kqf3Ew/75/xryqfxJIM4Q/nWXc+J5STlDj61fODxB6JqfiPSiD+5mP1C/41yep65YOp2xSj8B/jXJ3PiJ5M5Uj8ax7rWXkJG0/nSvc5pVbmtqeo2j52pJ+Q/wAa5i9lhkJwrD8KhuL4knINZ89yWHQ5po55SbIryNGPBP5VVismLblkCnPBx0p8km7JOarfbSjdDiqIueoeDfElzpTwzC4Md0n/AC1iJH+fpXrum/FNJ4h9ut1kbH+siO0n8OlfLUOvSQHIQ4HvV1PHU4AHlHA/2qXKzphWcVY+oJ/iFproWWCUn0LKK5PXvHXnKyxbbdf9k5Y/jXhzePJ8YEbD/gVVpvGE03VD/wB9UuUcqzZ3Gq635jHDZrmb7UQxJNYkuuNLztIP1qpNfSS9OP1qlGxzt3LN3dbs8/hWazE8k5JpSSxyTye5qjqGpJYp83zORwv+NWkJa6Ip+I79YLURA/M3Lew7V51q14CDzWxreomRncvljzXD6tfglua6YRO+jCxk6vcgsTmuT1G5yTzWnqd3kHmuXvrnO6uuKPWpxKV7ODmsW4k5NW7ubg81k3Eua3R3wR+kGgeJvL2jfXoui+LiAv7zH4185aNfTDb81drpWozgp81cMlciaPpPSPiLLbRrGWEsX9xzwPoe1bg8a2N2vzFoWPY/MPzFfPlnqU+QN1bFvqU4H3q4pwR584HsNzq9owJW5jPsTWXNqVu54nj/AO+q85/tGc9WqCbUJz/FXO4HFKJ38+o24OPPjJ/3qzri/g5zMn/fVcLLfTEn5ulUp76YjG6jlMHE7W41CDBxNH/31WbcX1ucgzJn/erjpL2UZ+as6a9lLH5qpRMnE626voc4EqfnVGa+hAx5ifnXJ3F3IQfmrPku5SOWq1EhxOsmvYnP+sU++arS3cKDiRT+NcrJeShcZqm93J13VXKTyHVS30Tg/vEB+tU5LuLOPMX865eW6kJ+9UTXMhxk1XKHIdObqM9ZFx9aDPF18xMfWuU+0yZxmmm5kzjdT5R8h1f2mI8eYv50C5hH/LVPzrj3upPWj7VIF60+UOQ7EXcPUzIB9aifVbaP/lpu/wB0Vx7XUhP3qrXF3IOho5RqmdRfeJVRSsQ2/wC0eTXJanrRyxLbiepNZ95dSbTzXPX1zId3NbRgdNOkkS6nqpO45rkdS1DJbnmpb64fcea5zUJnOea6Io9GEEivfXm7PNYV3cZzzU91I3PNZNyxOa3ijvgircTbieazp5Mmp7gnBqhMcVqjrij/2Q==';
+const _wmCache = {};
+function vsWmImg(src) { if (!src) return Promise.resolve(null); return _wmCache[src] || (_wmCache[src] = new Promise(res => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; })); }
+function vsRR(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+// [F-WM] Watermark 2 banner putih (atas & bawah) berbayang:
+//   ATAS  = logo komunitas idol × logo Lorevia Entertainment (kolaborasi) · kanan: logo LSC | Lorevia Spotlight Cam
+//   BAWAH = nama idol (+kolaborator), grup & tanggal, "Diproduksi oleh Lorevia Entertainment" · kanan: logo Lorevia Verse
 async function vsWmDraw(ctx, w, h, info) {
-    if (info) await vsWmInfoDraw(ctx, w, h, info);
-    const lg = await vsWmLoad(), s = Math.round(Math.min(w, h) * .1), pad = Math.round(s * .45);
-    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = s * .18; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
-    ctx.font = '700 ' + Math.round(s * .46) + 'px Poppins, "Segoe UI", Arial, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.95)';
-    const tx = w - pad, ty = h - pad - s / 2; ctx.fillText('Lorevia Verse', tx, ty);
-    const tw = ctx.measureText('Lorevia Verse').width; if (lg) ctx.drawImage(lg, tx - tw - s * 1.08, h - pad - s, s, s); ctx.restore();
+    info = info || {}; const m = Math.min(w, h), bh = Math.max(34, Math.round(m * .11)), f = '"Poppins","Segoe UI",Arial,sans-serif';
+    const [lv, gl, lsc] = await Promise.all([vsWmLoad(), vsWmImg(info.glogo), vsWmImg(LV_LSC)]);
+    const fit = (t, px, wt, mw) => { let z = px; ctx.font = wt + ' ' + z + 'px ' + f; while (ctx.measureText(t).width > mw && z > 7) { z--; ctx.font = wt + ' ' + z + 'px ' + f; } return t; };
+    const sq = (im, x, y, sz, circle) => { if (!im) return; ctx.save(); if (circle) { ctx.beginPath(); ctx.arc(x + sz / 2, y + sz / 2, sz / 2, 0, 7); ctx.clip(); } else { vsRR(ctx, x, y, sz, sz, sz * .22); ctx.clip(); } const k = Math.max(sz / im.width, sz / im.height); ctx.drawImage(im, x + (sz - im.width * k) / 2, y + (sz - im.height * k) / 2, im.width * k, im.height * k); ctx.restore(); };
+    const lvb = (x, y, sz) => { ctx.save(); ctx.fillStyle = '#1d1220'; ctx.beginPath(); ctx.arc(x + sz / 2, y + sz / 2, sz / 2, 0, 7); ctx.fill(); ctx.restore(); if (lv) ctx.drawImage(lv, x + sz * .12, y + sz * .12, sz * .76, sz * .76); };
+    const bar = (y) => { ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.38)'; ctx.shadowBlur = bh * .38; ctx.shadowOffsetY = y === 0 ? bh * .1 : -bh * .1; ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fillRect(0, y, w, bh); ctx.restore(); };
+    const pad = Math.round(bh * .28), ic = Math.round(bh * .66), cy = (y) => y + (bh - ic) / 2;
+    // ---------- banner atas ----------
+    bar(0); let x = pad, y = cy(0);
+    if (gl) { sq(gl, x, y, ic, true); x += ic + pad * .6; ctx.fillStyle = '#9a8aa0'; ctx.font = '700 ' + Math.round(ic * .5) + 'px ' + f; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillText('×', x, y + ic / 2 + 1); x += ctx.measureText('×').width + pad * .6; }
+    lvb(x, y, ic);
+    // kanan: LSC | Lorevia Spotlight Cam
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'right'; const tx = w - pad; ctx.fillStyle = '#2a1a2e';
+    const lw = ic * 1.65, lh = ic * .98; const label = fit('Lorevia Spotlight Cam', Math.round(ic * .42), '700', Math.max(40, w - (x + ic + pad) - lw - pad * 3.2));
+    ctx.fillText(label, tx, y + ic / 2 + 1); const labW = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(tx - labW - pad * .7, y + ic * .12, Math.max(1, ic * .04), ic * .76);
+    if (lsc) { ctx.save(); vsRR(ctx, tx - labW - pad * 1.4 - lw, y + (ic - lh) / 2, lw, lh, lh * .22); ctx.clip(); ctx.drawImage(lsc, tx - labW - pad * 1.4 - lw, y + (ic - lh) / 2, lw, lh); ctx.restore(); }
+    // ---------- banner bawah ----------
+    const by = h - bh; bar(by); x = pad; const tw = w - pad * 2 - ic * 3.4; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const l1 = by + bh * .38, l2 = by + bh * .64, l3 = by + bh * .87;
+    ctx.fillStyle = '#1d1220'; ctx.fillText(fit(info.name || 'Lorevia', Math.round(bh * .31), '700', tw), x, l1);
+    ctx.fillStyle = '#5b4a60'; ctx.fillText(fit((info.group ? info.group + ' · ' : '') + (info.date || ''), Math.round(bh * .22), '500', tw), x, l2);
+    ctx.fillStyle = '#8a7490'; ctx.fillText(fit(info.by || 'Diproduksi oleh Lorevia Entertainment', Math.round(bh * .2), '600', tw), x, l3);
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#2a1a2e'; const vt = fit('Lorevia Verse', Math.round(bh * .3), '700', ic * 2.6);
+    ctx.fillText(vt, w - pad - ic - pad * .5, by + bh / 2 + 1); lvb(w - pad - ic, by + (bh - ic) / 2, ic);
 }
 function vsSaveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
 function vsLoadImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
@@ -6466,28 +6565,45 @@ async function vsDlPhoto(pid, idx) {
     } catch (e) { alert('Foto gagal diunduh.'); }
 }
 function vsDlOv(msg) { let o = $id('vsDlOv'); if (!msg) { if (o) o.remove(); return; } if (!o) { o = document.createElement('div'); o.id = 'vsDlOv'; o.className = 'vs-dlov'; document.body.appendChild(o); } o.innerHTML = '<div><span class="vs-spin"></span><b>' + msg + '</b><small>Jangan tutup halaman ini</small></div>'; }
+// Menyandikan video + watermark (dipakai saat unggah, sehingga unduhan nanti instan)
+async function vsWmEncode(src, info, onPct, maxMB) {
+    const v = document.createElement('video'); v.src = src; v.playsInline = true; v.preload = 'auto';
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('video rusak')); });
+    const dur = v.duration || 30;
+    const k = Math.min(1, 854 / Math.max(v.videoWidth, v.videoHeight)), W = Math.max(2, Math.round(v.videoWidth * k / 2) * 2), H = Math.max(2, Math.round(v.videoHeight * k / 2) * 2);
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), out = c.captureStream(30);
+    let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); const sr = ac.createMediaElementSource(v), dst = ac.createMediaStreamDestination(); sr.connect(dst); dst.stream.getAudioTracks().forEach(t => out.addTrack(t)); } catch (e) {}
+    const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], mt = types.find(t => MediaRecorder.isTypeSupported(t)) || '';
+    const bps = Math.max(600000, Math.min(3000000, Math.floor((maxMB || 20) * 0.85 * 8e6 / dur)));
+    const rec = new MediaRecorder(out, mt ? { mimeType: mt, videoBitsPerSecond: bps } : {}), parts = []; rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+    const done = new Promise(r => { rec.onstop = r; }); rec.start(500);
+    let stop = false;
+    const draw = async () => { if (stop) return; x.drawImage(v, 0, 0, W, H); await vsWmDraw(x, W, H, info); if (onPct) onPct(Math.min(99, Math.round(v.currentTime / Math.max(.1, v.duration) * 100))); requestAnimationFrame(draw); };
+    v.onended = () => { stop = true; setTimeout(() => rec.stop(), 300); };
+    if (ac && ac.state === 'suspended') await ac.resume(); await v.play(); draw(); await done;
+    try { ac && ac.close(); } catch (e) {}
+    return new Blob(parts, { type: rec.mimeType || mt || 'video/webm' });
+}
+// Unduh video: kalau sudah berwatermark (unggahan baru) langsung tersimpan tanpa memuat/mengolah ulang
 async function vsDlVideo(pid) {
     const p = (appData.versePosts || []).find(x => x.id === pid); if (!p || !p.video) return;
+    const ext = /mp4/.test(p.video.mime || '') ? 'mp4' : 'webm';
+    if (p.video.wm) {
+        try {
+            const url = await mediaUrl(vsVideoItem(p));
+            const a = document.createElement('a'); a.href = url; a.download = 'lorevia-verse-' + pid + '.' + ext; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1500);
+            vsToast('Video tersimpan ✔'); return;
+        } catch (e) { alert('Video gagal diunduh: ' + (e.message || e)); return; }
+    }
     if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { alert('Browser ini belum mendukung unduh video berwatermark. Pakai Chrome terbaru.'); return; }
     try {
-        vsDlOv('Mengambil video… 0%');
-        const url = await mediaUrl(vsVideoItem(p), (d, t) => vsDlOv('Mengambil video… ' + Math.round(d / t * 100) + '%'));
-        const v = document.createElement('video'); v.src = url; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
-        await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('video rusak')); });
-        const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)), W = Math.max(2, Math.round(v.videoWidth * k / 2) * 2), H = Math.max(2, Math.round(v.videoHeight * k / 2) * 2);
-        const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), out = c.captureStream(30);
-        let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); const src = ac.createMediaElementSource(v), dst = ac.createMediaStreamDestination(); src.connect(dst); dst.stream.getAudioTracks().forEach(t => out.addTrack(t)); } catch (e) {}
-        const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'], mt = types.find(t => MediaRecorder.isTypeSupported(t)) || '';
-        const rec = new MediaRecorder(out, mt ? { mimeType: mt, videoBitsPerSecond: 3500000 } : {}), parts = []; rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
-        const done = new Promise(r => { rec.onstop = r; }); rec.start(500);
-        const lg = await vsWmLoad(), WMI = vsWmInfo(p); let stop = false;
-        const draw = async () => { if (stop) return; x.drawImage(v, 0, 0, W, H); await vsWmDraw(x, W, H, WMI); vsDlOv('Menambah watermark… ' + Math.min(99, Math.round(v.currentTime / Math.max(.1, v.duration) * 100)) + '%'); requestAnimationFrame(draw); };
-        v.onended = () => { stop = true; setTimeout(() => rec.stop(), 300); };
-        if (ac && ac.state === 'suspended') await ac.resume(); await v.play(); draw(); await done;
-        const ext = /mp4/.test(rec.mimeType || mt) ? 'mp4' : 'webm'; vsSaveBlob(new Blob(parts, { type: rec.mimeType || mt || 'video/webm' }), 'lorevia-verse-' + pid + '.' + ext);
-        try { ac && ac.close(); } catch (e) {} vsDlOv('');
+        vsDlOv('Menyiapkan video lama… 0%');
+        const url = await mediaUrl(vsVideoItem(p));
+        const blob = await vsWmEncode(url, vsWmInfo(p), n => vsDlOv('Menambah watermark… ' + n + '%'), 60);
+        vsSaveBlob(blob, 'lorevia-verse-' + pid + '.' + (/mp4/.test(blob.type) ? 'mp4' : 'webm')); vsDlOv('');
     } catch (e) { vsDlOv(''); alert('Video gagal diunduh: ' + (e.message || e)); }
 }
+function vsToast(msg) { let t = $id('vsToast'); if (!t) { t = document.createElement('div'); t.id = 'vsToast'; t.className = 'vs-toast'; document.body.appendChild(t); } t.textContent = msg; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
 // ---------- Live idol (siaran langsung peer-to-peer; sinyal lewat Firestore) ----------
 const VSLV = { lives: [], at: 0, host: null, view: null, sig: '' };
 const VS_LIVE_FRESH = 50000, VS_LIVE_MAX = 12;
@@ -6727,7 +6843,7 @@ function vsWmInfo(p) {
     const a = p.authorType === 'artist' ? vsArtist(p.authorId) : null, g = vsGroup(p.groupId || (a && a.groupId) || (p.authorType === 'group' ? p.authorId : ''));
     const co = (p.collab || []).filter(c => c.st === 'ok' && vsArtist(c.id)).map(c => vsArtist(c.id).name);
     const nm = (a ? a.name : (g ? g.name : 'Lorevia')) + (co.length ? ' x ' + co.join(' x ') : '');
-    return { name: nm, group: g ? g.name : '', date: new Date(p.ts || Date.now()).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }), by: 'Diproduksi oleh Lorevia Entertainment' };
+    return { name: nm, group: g ? g.name : '', glogo: g ? (g.photo || '') : '', date: new Date(p.ts || Date.now()).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }), by: 'Diproduksi oleh Lorevia Entertainment' };
 }
 async function vsWmInfoDraw(ctx, w, h, i) {
     const s = Math.round(Math.min(w, h) * .1), pad = Math.round(s * .45), f = '"Poppins","Segoe UI",Arial,sans-serif';
@@ -6739,6 +6855,128 @@ async function vsWmInfoDraw(ctx, w, h, i) {
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillText(fit((i.group ? i.group + ' · ' : '') + i.date, Math.round(s * .3), '500'), pad, y); y -= s * .42;
     ctx.fillStyle = '#fff'; ctx.fillText(fit(i.name, Math.round(s * .46), '700'), pad, y); ctx.restore();
 }
+
+
+// =====================================================================
+// V14 — Pengaturan berfungsi, tampilan (warna/terang/gelap), username, check-in, simpan, hiasan
+// =====================================================================
+// [F-PREF] Preferensi pengguna (disimpan di perangkat + disalin ke profil agar ikut ke HP/browser lain)
+const VSPF_DEF = { mode: 'system', accent: '#ff4d94', sound: 1, anim: 1, haptic: 1, autoVideo: 1, notifDot: 1, deco: 1 };
+const VS_ACCENTS = [['#ff4d94', 'Pink'], ['#8b5cf6', 'Ungu'], ['#3b82f6', 'Biru'], ['#10b981', 'Hijau'], ['#f59e0b', 'Oranye'], ['#ef4444', 'Merah'], ['#14b8a6', 'Tosca'], ['#475569', 'Abu']];
+function vsPrefs() {
+    let o = null; try { o = JSON.parse(localStorage.getItem('lorevia_vs_prefs') || 'null'); } catch (e) {}
+    if (!o && VAUTH.profile && VAUTH.profile.pref) { try { o = JSON.parse(VAUTH.profile.pref); } catch (e) {} }
+    return Object.assign({}, VSPF_DEF, o || {});
+}
+function vsPrefSet(k, v, quiet) {
+    const o = vsPrefs(); o[k] = v; const j = JSON.stringify(o);
+    try { localStorage.setItem('lorevia_vs_prefs', j); } catch (e) {}
+    vsApplyPrefs();
+    if (VAUTH.user && j.length < 600) { VAUTH.profile = Object.assign({}, VAUTH.profile || {}, { pref: j }); clearTimeout(vsPrefSet._t); vsPrefSet._t = setTimeout(() => { try { window.loreviaDoc.merge('verseProfiles', VAUTH.user.uid, { pref: j, uid: VAUTH.user.uid, ts: Date.now() }).catch(() => {}); } catch (e) {} }, 700); }
+    if (!quiet && VS.tab === 'settings') renderView();
+}
+function vsPrefTog(k) { vsPrefSet(k, vsPrefs()[k] ? 0 : 1); if (window.uiSound && k !== 'sound') window.uiSound('pop'); }
+function vsHex(c) { const m = String(c || '').replace('#', ''); const h = m.length === 3 ? m.split('').map(x => x + x).join('') : m; return /^[0-9a-f]{6}$/i.test(h) ? [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)] : [255, 77, 148]; }
+function vsMix(c, w, t) { const a = vsHex(c), b = vsHex(w); return '#' + a.map((x, i) => Math.round(x + (b[i] - x) * t).toString(16).padStart(2, '0')).join(''); }
+function vsApplyPrefs() {
+    const p = vsPrefs(), dark = p.mode === 'dark' || (p.mode === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    const r = document.documentElement; r.setAttribute('data-vsm', dark ? 'dark' : 'light');
+    document.body.classList.toggle('vs-noanim', !p.anim); document.body.classList.toggle('vs-nodeco', !p.deco);
+    const c = p.accent || '#ff4d94', rgb = vsHex(c);
+    let st = document.getElementById('vsPrefCss'); if (!st) { st = document.createElement('style'); st.id = 'vsPrefCss'; document.head.appendChild(st); }
+    st.textContent = ':root,.vs,.vs-sheet,#vsModal,#vsDrawer{--pk:' + c + ';--pk2:' + vsMix(c, '#ffffff', .38) + ';--pks:' + vsMix(c, dark ? '#0f0e14' : '#ffffff', dark ? .78 : .88) + ';--pkr:' + rgb.join(',') + ';}';
+}
+try { vsApplyPrefs(); if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (vsPrefs().mode === 'system') vsApplyPrefs(); }); } catch (e) {}
+// efek suara & titik notifikasi mengikuti pengaturan
+(function () { const u = window.uiSound; if (u && !u._vs) { window.uiSound = function () { if (!vsPrefs().sound) return; return u.apply(this, arguments); }; window.uiSound._vs = 1; } })();
+const _vsUnread14 = vsUnread; vsUnread = function () { return vsPrefs().notifDot ? _vsUnread14() : false; };
+// [F-HIASAN] Hiasan latar: bintang/hati melayang (bisa dimatikan di Pengaturan)
+function vsDecoHtml() {
+    const g = ['✦', '♡', '★', '✧', '♥', '✦', '☆', '♡', '✧', '★', '♥', '✦'];
+    return `<div class="vs-bg">${g.map((c, i) => `<b class="vs-dc" style="left:${(i * 37 + 6) % 94}%;top:${(i * 53 + 10) % 90}%;font-size:${12 + (i * 7) % 16}px;animation-delay:${-(i * 1.3)}s;animation-duration:${7 + (i % 5) * 2}s">${c}</b>`).join('')}</div>`;
+}
+function vsViewImg(src) { const o = document.createElement('div'); o.className = 'vs-lb'; o.onclick = () => o.remove(); o.innerHTML = '<img src="' + escHtml(src) + '" alt=""><button type="button" aria-label="Tutup">&times;</button>'; document.body.appendChild(o); }
+function vsConfetti() { const cs = ['#ff4d94', '#ffd166', '#8b5cf6', '#34d399', '#60a5fa']; for (let i = 0; i < 36; i++) { const e = document.createElement('i'); e.className = 'vs-cf'; e.style.cssText = 'left:' + Math.random() * 100 + 'vw;background:' + cs[i % cs.length] + ';animation-delay:' + Math.random() * .4 + 's;--rx:' + (Math.random() * 360) + 'deg'; document.body.appendChild(e); setTimeout(() => e.remove(), 2200); } }
+// [F-CHECKIN] Check-in harian: tiap hari +poin, beruntun makin banyak (maks. 7 hari) dan ada gelar Fans
+function vsDay(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function vsPtsLevel(n) { return n >= 1000 ? 'Legenda Fandom' : n >= 500 ? 'Super Fans' : n >= 200 ? 'Fans Setia' : n >= 50 ? 'Fans Aktif' : 'Fans Baru'; }
+function vsCheckCard() {
+    if (!VAUTH.user || vsSession() || vsGroupSession()) return '';
+    const p = vsProf(), done = p.ck === vsDay(), st = (p.ck === vsDay() || p.ck === vsDay(new Date(Date.now() - 864e5))) ? (p.streak || 0) : 0;
+    return `<div class="vs-ck vs-glass"><div class="vs-ck-i">🔥</div><div class="vs-ck-t"><b>${st} hari beruntun</b><small>${(p.pts || 0).toLocaleString('id-ID')} poin · ${vsPtsLevel(p.pts || 0)}</small></div>
+        <button type="button" class="vs-btn sm" ${done ? 'disabled' : ''} onclick="vsCheckIn()">${done ? 'Sudah check-in ✔' : 'Check-in'}</button></div>`;
+}
+async function vsCheckIn() {
+    if (!VAUTH.user) { alert('Masuk dulu untuk check-in.'); return; }
+    const p = vsProf(), t = vsDay(); if (p.ck === t) { vsToast('Kamu sudah check-in hari ini ✔'); return; }
+    const streak = p.ck === vsDay(new Date(Date.now() - 864e5)) ? (p.streak || 0) + 1 : 1, gain = 10 + Math.min(streak, 7) * 2, pts = (p.pts || 0) + gain;
+    VAUTH.profile = Object.assign({}, p, { ck: t, streak, pts });
+    try { await window.loreviaDoc.merge('verseProfiles', VAUTH.user.uid, { ck: t, streak, pts, uid: VAUTH.user.uid, ts: Date.now() }); } catch (e) {}
+    vsConfetti(); vsToast('+' + gain + ' poin · ' + streak + ' hari beruntun 🔥'); renderView();
+}
+// [F-MOOD] Status mood (emoji) di samping namamu
+function vsMoodSheet() {
+    const em = ['😊', '🥰', '😎', '🤩', '😴', '🎧', '🔥', '💖', '🌈', '🍀', '✨', '🎤'];
+    vsModal(`<h3>Status mood</h3><p class="vs-mut">Emoji ini tampil di samping namamu di profil.</p><div class="vs-moods">${em.map(e => `<button type="button" onclick="vsSetMood('${e}')">${e}</button>`).join('')}</div><button type="button" class="vs-link" onclick="vsSetMood('')" style="align-self:center">Hapus status</button>`);
+}
+async function vsSetMood(e) { vsModalClose(); try { await vsSaveProf({ mood: e }); } catch (x) { VAUTH.profile = Object.assign({}, VAUTH.profile || {}, { mood: e }); } renderView(); }
+// [F-USERNAME] Ganti username (maks. 1× per 14 hari; username lama otomatis dilepas)
+function vsUnameSheet() {
+    const p = vsProf(), left = Math.ceil(((p.unAt || 0) + 14 * 864e5 - Date.now()) / 864e5);
+    vsModal(`<h3>Ubah username</h3><div class="vs-form"><p class="vs-mut">Sekarang: <b>@${escHtml(p.username || '-')}</b><br>Huruf kecil, angka, titik, garis bawah (3–20). Bisa diganti 14 hari sekali.</p>
+        ${left > 0 ? `<div class="vs-note">Kamu bisa mengganti lagi dalam ${left} hari.</div>` : `<input id="vuNew" maxlength="20" autocapitalize="none" autocomplete="off" placeholder="Username baru" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9_.]/g,'')">
+        <div id="vuMsg" class="vs-note" hidden></div><button type="button" class="vs-btn" id="vuGo" onclick="vsUnameSave()">Simpan username</button>`}
+        <button type="button" class="vs-link" onclick="vsModalClose()" style="align-self:center">Tutup</button></div>`);
+}
+async function vsUnameSave() {
+    const u = VAUTH.user, p = vsProf(), n = ($id('vuNew').value || '').trim().toLowerCase(), msg = $id('vuMsg'), go = $id('vuGo');
+    const fail = t => { msg.hidden = false; msg.textContent = t; go.disabled = false; go.textContent = 'Simpan username'; };
+    if (!/^[a-z0-9_.]{3,20}$/.test(n)) return fail('Username 3–20 karakter: huruf kecil, angka, titik, garis bawah.');
+    if (n === p.username) return fail('Itu username kamu sekarang.');
+    go.disabled = true; go.textContent = 'Memeriksa…'; msg.hidden = true;
+    try {
+        try { await window.loreviaDoc.set('verseUsernames', n, { uid: u.uid, ts: Date.now() }); }
+        catch (e) { const ex = await window.loreviaDoc.get('verseUsernames', n).catch(() => null); if (!(ex && ex.uid === u.uid)) return fail(ex ? 'Username @' + n + ' sudah dipakai. Coba yang lain.' : 'Gagal memeriksa username. Coba lagi.'); }
+        const old = p.username;
+        await vsSaveProf({ username: n, unAt: Date.now() });
+        if (old && old !== n) { try { await window.loreviaDoc.del('verseUsernames', old); } catch (e) {} }
+        vsModalClose(); vsToast('Username jadi @' + n + ' ✔'); renderView();
+    } catch (e) { fail('Gagal menyimpan: ' + vsAuthErr(e)); }
+}
+// [F-PENGATURAN] Halaman Pengaturan: semua baris di bawah benar-benar berfungsi
+function vsSettingsHtml() {
+    const u = VAUTH.user, st = vsStaff(), P = vsPrefs();
+    const who = st ? ((vsSession() || vsGroupSession() || {}).name || '') : vsFanName();
+    const sub = u ? (st && String(u.email).endsWith('@' + window.LV_ARTIST_DOMAIN) ? escHtml((vsSession() || {}).emailHint || '') : escHtml(vsMaskEmail(u.email))) : 'Mode admin';
+    const row = (ic, l, d, fn) => `<button type="button" class="vs-srow" ${fn ? `onclick="${fn}"` : ''}><span>${VS_ICON[ic]}</span><div><b>${l}</b>${d ? `<small>${d}</small>` : ''}</div>${VS_ICON.chev}</button>`;
+    const tg = (k, ic, l, d) => `<button type="button" class="vs-srow" onclick="vsPrefTog('${k}')"><span>${VS_ICON[ic]}</span><div><b>${l}</b><small>${d}</small></div><i class="vs-sw ${P[k] ? 'on' : ''}"></i></button>`;
+    const seg = (k, arr) => `<div class="vs-seg">${arr.map(a => `<button type="button" class="${P[k] === a[0] ? 'on' : ''}" onclick="vsPrefSet('${k}','${a[0]}')">${a[1]}</button>`).join('')}</div>`;
+    const sw = VS_ACCENTS.map(a => `<button type="button" class="vs-swc ${P.accent === a[0] ? 'on' : ''}" style="background:${a[0]}" title="${a[1]}" aria-label="${a[1]}" onclick="vsPrefSet('accent','${a[0]}')"></button>`).join('');
+    return `${vsSubHead('Pengaturan', "vsTab('me')")}
+        <section class="vs-glass vs-sprof" onclick="vsTab('me')">${vsAv(st ? ((vsSession() || vsGroupSession() || {}).photo) : vsMyPhoto(), who, 'lg')}<div><b>${escHtml(who)}</b><small class="vs-mut">${sub}</small></div>${VS_ICON.chev}</section>
+        <h4 class="vs-sset">Akun</h4><section class="vs-glass vs-slist">
+        ${st ? row('me', 'Akun', sub, "VS.stab='sec'; vsTab('me')") : row('me', 'Edit profil', 'Foto, sampul, nama panggilan, bio', 'vsEditProfile()')}
+        ${!st && u && vsProf().username ? row('me', 'Ubah username', '@' + escHtml(vsProf().username) + ' · bisa diganti 14 hari sekali', 'vsUnameSheet()') : ''}
+        ${!st && u ? row('heartO', 'Status mood', 'Emoji di samping namamu', 'vsMoodSheet()') : ''}
+        ${!st && u ? row('lock', 'Atur ulang sandi', 'Ganti sandi akunmu', 'vsResetPwSheet()') : ''}</section>
+        <h4 class="vs-sset">Tampilan</h4><section class="vs-glass vs-slist">
+        <div class="vs-srow vs-col"><b>Mode layar</b><small>Terang, gelap, atau mengikuti pengaturan HP</small>${seg('mode', [['light', '☀ Terang'], ['dark', '🌙 Gelap'], ['system', '📱 Ikut HP']])}</div>
+        <div class="vs-srow vs-col"><b>Warna aksen</b><small>Mengganti warna tombol, ikon, dan sorotan di seluruh Verse</small><div class="vs-swrow">${sw}<label class="vs-swc custom ${VS_ACCENTS.some(a => a[0] === P.accent) ? '' : 'on'}" style="background:${escHtml(P.accent)}" title="Pilih warna sendiri">🎨<input type="color" value="${escHtml(P.accent)}" oninput="vsPrefSet('accent',this.value,true)" onchange="vsPrefSet('accent',this.value)"></label></div></div>
+        ${tg('deco', 'star', 'Hiasan latar', 'Bintang & hati melayang di belakang halaman')}${tg('anim', 'play', 'Animasi', 'Matikan untuk HP yang berat / lebih hemat baterai')}</section>
+        <h4 class="vs-sset">Preferensi</h4><section class="vs-glass vs-slist">
+        ${tg('sound', 'note', 'Efek suara', 'Bunyi kecil saat suka, pindah halaman, dan tombol')}${tg('haptic', 'live', 'Getar', 'HP bergetar halus saat menyukai postingan')}${tg('autoVideo', 'reel', 'Putar Reels otomatis', 'Video langsung main saat digeser ke layar')}
+        <label class="vs-srow"><span>${VS_ICON.play}</span><div><b>Putar musik otomatis</b><small>Musik Spotify di postingan main saat terlihat</small></div><select onchange="vsSetAuto(this.value==='1')"><option value="1" ${vsAutoPlayOn() ? 'selected' : ''}>Aktif</option><option value="0" ${vsAutoPlayOn() ? '' : 'selected'}>Mati</option></select></label>
+        ${tg('notifDot', 'bell', 'Titik notifikasi', 'Tampilkan titik merah saat ada notifikasi baru')}
+        <label class="vs-srow"><span>${VS_ICON.globe}</span><div><b>Bahasa terjemahan</b><small>Tujuan tombol Terjemahkan pada teks</small></div><select onchange="vsSetLang(this.value)">${Object.keys(VS_LANGS).map(k => `<option value="${k}" ${vsLang() === k ? 'selected' : ''}>${VS_LANGS[k]}</option>`).join('')}</select></label></section>
+        <h4 class="vs-sset">Lainnya</h4><section class="vs-glass vs-slist">
+        ${row('bell', 'Notifikasi', 'Lihat semua pemberitahuan', "vsTab('notif')")}${row('lock', 'Privasi', 'Apa yang terlihat publik', 'vsPrivacy()')}${row('chat', 'Chat Idol & langganan', '', "vsTab('chats')")}${row('star', 'Billboard & lencana', '', "vsTab('board')")}
+        ${row('bag', 'Hapus cache', 'Bersihkan data sementara agar lega', 'vsClearCache()')}${row('gear', 'Atur ulang tampilan', 'Kembalikan warna & mode ke awal', 'vsPrefReset()')}
+        ${row('info', 'Pusat Bantuan', '', 'vsHelp()')}${row('info', 'Tentang Lorevia Verse', '', 'vsAbout()')}</section>
+        ${u ? `<button type="button" class="vs-logout wide" onclick="vsLogout()">Keluar</button>` : ''}`;
+}
+function vsPrefReset() { try { localStorage.removeItem('lorevia_vs_prefs'); } catch (e) {} if (VAUTH.profile) VAUTH.profile.pref = ''; vsPrefSet('mode', 'system'); vsToast('Tampilan dikembalikan'); }
+// getar halus saat suka (jika diaktifkan)
+const _vsHeartBurst14 = vsHeartBurst; vsHeartBurst = function (id) { try { if (vsPrefs().haptic && navigator.vibrate) navigator.vibrate(18); } catch (e) {} return _vsHeartBurst14(id); };
 
 
 // ======== Halaman: medpart ========

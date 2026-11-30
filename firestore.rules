@@ -451,7 +451,8 @@ service cloud.firestore {
     function okProfile() {
       return small() && str('nickname', 40) && str('uid', 128) && str('bio', 300) && str('photo', 120000) && str('av', 14000)
           && str('cover', 250000) && arr('unfollow', 300) && arr('follow', 300) && num('joined') && num('ts')
-          && str('username', 20) && str('ph', 100) && str('ps', 60);
+          && str('username', 20) && str('ph', 100) && str('ps', 60)
+          && arr('liked', 400) && arr('saved', 300) && str('pref', 600) && str('mood', 8) && str('ck', 10) && num('streak') && num('pts') && num('unAt');
     }
     match /verseProfiles/{uid} {
       allow get: if request.auth != null && request.auth.uid == uid;
@@ -662,24 +663,6 @@ service cloud.firestore {
             (resource.data.uid == request.auth.uid && body().uid == request.auth.uid && id == body().liveId + '_' + request.auth.uid)
          || (isStaffFor(resource.data.artistId) && body().uid == resource.data.uid && body().artistId == resource.data.artistId && body().offer == resource.data.offer));
       allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isStaffFor(resource.data.artistId));
-    }
-
-    // =====================================================================
-    // V21 VERSE: SUKA (1 akun = 1 suka per postingan; dokumen id = uid_postId, tidak bisa dibuat dua kali)
-    // =====================================================================
-    function okLike(id) {
-      return small() && request.auth != null && body().uid == request.auth.uid
-          && body().postId is string && body().postId.size() <= 100 && id == request.auth.uid + '_' + body().postId
-          && body().k in ['p', 'f'] && num('ts') && str('dev', 60)
-          && body().keys().hasOnly(['uid', 'postId', 'k', 'ts', 'dev'])
-          && (body().k == 'f' || !isStaffAccount());
-    }
-    match /verseLikes/{id} {
-      allow get: if request.auth != null && resource.data.uid == request.auth.uid;
-      allow list: if false;
-      allow create: if okLike(id);
-      allow update: if false;
-      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
     }
 
     // =====================================================================
