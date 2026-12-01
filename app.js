@@ -6292,7 +6292,7 @@ function vsDecor() {
 }
 // ---------- sentuhan 3D: kartu miring halus saat disentuh / disorot ----------
 function vsTiltInit() {
-    const root = document.querySelector('.vs'); if (!root || root._tilt) return; root._tilt = true;
+    return; const root = document.querySelector('.vs'); if (!root || root._tilt) return; root._tilt = true;
     const sel = '.vs-post, .vs-card, .vs-tc, .vs-sr, .vs-rc, .vs-vc, .vs-vpod, .vs-cr, .vs-banner, .vs-quick button span';
     let cur = null, raf = 0;
     const set = (el, e) => { const r = el.getBoundingClientRect(); if (r.width > 460 && r.height > 300) return; const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5; el.style.setProperty('--ry', (x * 9).toFixed(2) + 'deg'); el.style.setProperty('--rx', (-y * 9).toFixed(2) + 'deg'); el.classList.add('tilt'); };

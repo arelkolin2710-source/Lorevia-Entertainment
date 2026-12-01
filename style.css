@@ -2033,3 +2033,5 @@ html[data-vsm="dark"] .vs-cp { background: #000; color: #f2eef6; } html[data-vsm
 .vs-rbar[hidden], .vs-cp-f [hidden] { display: none !important; }
 .vs-acts { gap: 14px; flex-wrap: nowrap; } .vs-acts .vs-like[aria-label="Bagikan"] span { display: none; } .vs-acts .vs-bk:not(.on) svg { opacity: .55; }
 .vs-rl .vs-rl-ago, .vs-rl .vs-rl-ago span { color: rgba(255,255,255,.65) !important; opacity: 1; }
+/* [F-DIAM] Kartu diam: tidak miring/bergerak saat disentuh atau di-scroll */
+.vs .vs-post, .vs .vs-card, .vs .vs-glass:not(.vs-top), .vs-tc, .vs-sr, .vs-rc, .vs-vc, .vs-cr, .vs .vs-post:hover, .vs .vs-post:active, .vs .vs-post.tilt, .vs .vs-glass.tilt, .vs .vs-card.tilt { transform: none !important; transition: none !important; will-change: auto !important; animation: none !important; }
