@@ -55,6 +55,7 @@ service cloud.firestore {
     //   V18 VERSE: LIVE IDOL (status siaran)
     //   V19 VERSE: KOMENTAR LIVE
     //   V20 VERSE: SINYAL LIVE (WebRTC)
+    //   T01 KONSER & PODCAST LIVE (shows, showTickets, showChat, showPresence, podBanners)
     //   S01 PENGATURAN UMUM
     //   PENUTUP        : semua koleksi lain ditolak
     // =====================================================================
@@ -663,6 +664,66 @@ service cloud.firestore {
             (resource.data.uid == request.auth.uid && body().uid == request.auth.uid && id == body().liveId + '_' + request.auth.uid)
          || (isStaffFor(resource.data.artistId) && body().uid == resource.data.uid && body().artistId == resource.data.artistId && body().offer == resource.data.offer));
       allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isStaffFor(resource.data.artistId));
+    }
+
+    // =====================================================================
+    // T01 KONSER & PODCAST LIVE (jadwal, tiket, chat, kehadiran, banner iklan)
+    //   Tiket & komentar otomatis DITOLAK server bila acara belum dibuka / sudah ditutup (jam dari server).
+    //   Id tiket = showId_kursi, sehingga satu kursi tidak bisa dipesan dua kali.
+    // =====================================================================
+    function okShow() {
+      return base() && body().title is string && body().title.size() <= 200
+          && has('type') && body().type in ['concert', 'podcast']
+          && num('openAt') && num('startAt') && num('closeAt') && num('dur') && num('likes') && num('views')
+          && str('subtitle', 300) && str('venue', 120) && str('accent', 20) && arr('ads', 3)
+          && str('videoUrl', 1000) && pic('cover') && pic('logo') && pic('studio');
+    }
+    match /shows/{id} {
+      allow get, list: if true;
+      allow create: if okShow();
+      allow update: if okShow();
+      allow delete: if true;
+    }
+    function showOpen(sid) {
+      return exists(/databases/$(database)/documents/shows/$(sid))
+          && get(/databases/$(database)/documents/shows/$(sid)).data.openAt <= request.time.toMillis()
+          && get(/databases/$(database)/documents/shows/$(sid)).data.closeAt > request.time.toMillis();
+    }
+    function okTicket() {
+      return small() && body().showId is string && body().showId.size() <= 80
+          && body().name is string && body().name.size() >= 1 && body().name.size() <= 40
+          && body().seat is string && body().seat.size() >= 1 && body().seat.size() <= 24
+          && str('sec', 12) && str('row', 6) && str('no', 6) && str('cid', 40) && str('tno', 40) && num('ts')
+          && showOpen(body().showId);
+    }
+    match /showTickets/{id} {
+      allow get, list: if true;
+      allow create: if okTicket() && id == body().showId + '_' + body().seat;
+      allow update: if false;
+      allow delete: if true;
+    }
+    function okShowChat() {
+      return small() && body().showId is string && body().showId.size() <= 80
+          && body().name is string && body().name.size() >= 1 && body().name.size() <= 40
+          && body().text is string && body().text.size() >= 1 && body().text.size() <= 200
+          && str('seat', 24) && str('cid', 40) && num('ts')
+          && showOpen(body().showId);
+    }
+    match /showChat/{id} {
+      allow get, list: if true;
+      allow create: if okShowChat();
+      allow update: if false;
+      allow delete: if true;
+    }
+    match /showPresence/{id} {
+      allow get, list: if true;
+      allow create, update: if small() && body().showId is string && body().showId.size() <= 80 && body().ts is number;
+      allow delete: if true;
+    }
+    match /podBanners/{id} {
+      allow get, list: if true;
+      allow create, update: if base() && str('title', 100) && str('link', 1000) && pic('img');
+      allow delete: if true;
     }
 
     // =====================================================================

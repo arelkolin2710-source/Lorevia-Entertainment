@@ -2,7 +2,7 @@
 /* ################ Rute awal ################ */
 // Rute aktif ditentukan dari alamat: /?p=toko  atau  /#loreviaadmin (dasbor admin, tanpa sandi)
 (function () {
-    var ROUTES = ["beranda", "about", "member", "toko", "checkout", "pengumuman", "achievement", "history", "kerjasama", "dispatch", "verse", "medpart", "struktur", "guestbox", "aktivitas", "video-playlist", "audio-playlist", "admin-dashboard"];
+    var ROUTES = ["beranda", "about", "member", "toko", "checkout", "pengumuman", "achievement", "history", "kerjasama", "dispatch", "verse", "medpart", "struktur", "guestbox", "aktivitas", "tonton", "video-playlist", "audio-playlist", "admin-dashboard"];
     var p = new URLSearchParams(location.search).get('p');
     var m = location.pathname.match(/\/([a-z0-9]+)login\/?$/i);
     window.VERSE_LOGIN_SLUG = m ? m[1].toLowerCase() : '';
@@ -301,7 +301,7 @@
     const ARRAY_KEYS = [
         'announcements', 'achievements', 'adminStructure', 'members', 'generations', 'guestBoxes', 'products', 'orders',
         'promos', 'videoPlaylists', 'audioPlaylists', 'videos', 'audios', 'histories', 'cooperations', 'dispatches', 'medparts',
-        'verseGroups', 'verseArtists', 'versePosts', 'verseStories', 'verseUnlocks', 'verseEvents', 'verseBanners'
+        'verseGroups', 'verseArtists', 'versePosts', 'verseStories', 'verseUnlocks', 'verseEvents', 'verseBanners', 'shows', 'podBanners'
     ];
     // Pengaturan umum, disimpan di satu dokumen settings/main.
     const SETTING_KEYS = [];
@@ -309,7 +309,7 @@
     // Data pendaftar & pesanan hanya dimuat di halaman yang memerlukannya
     // (hemat kuota baca Firestore, dan tidak diunduh ke setiap pengunjung).
     const PAGE_ONLY = {
-        orders: ['admin-dashboard'],
+        orders: ['admin-dashboard'], shows: ['tonton', 'admin-dashboard'], podBanners: ['tonton', 'admin-dashboard'],
         verseGroups: ['verse', 'admin-dashboard'], verseArtists: ['verse', 'admin-dashboard'], versePosts: ['verse', 'admin-dashboard'],
         verseStories: ['verse', 'admin-dashboard'], verseUnlocks: ['verse', 'admin-dashboard'], verseEvents: ['verse', 'admin-dashboard'], verseBanners: ['verse', 'admin-dashboard']
     };
@@ -344,7 +344,7 @@
     // Penghitung (suka, putar, tonton, jumlah komentar) diubah langsung di Firestore dengan increment(),
     // jadi TIDAK ikut disimpan saat admin mengedit item (supaya tidak menimpa angka dari pengunjung lain).
     const COUNTERS = ['likes', 'plays', 'views', 'commentCount', 'comments', '_liked', '_counted'];
-    const COUNTER_KEYS = { videos: 1, audios: 1, versePosts: 1 };
+    const COUNTER_KEYS = { videos: 1, audios: 1, versePosts: 1, shows: 1 };
 
     function prepare(item, key) {
         if (key && COUNTER_KEYS[key]) {
@@ -915,7 +915,7 @@ async function kirimKeSheet(type, data) {
 
         window.addEventListener('beforeunload', persistState);
 
-        const ROUTE_TITLES = {"beranda": "Lorevia Entertainment RVN 🌿", "about": "Lorevia Entertainment RVN 🌿", "member": "Lorevia Entertainment RVN 🌿", "toko": "Lorevia Entertainment RVN 🌿", "checkout": "Lorevia Entertainment RVN 🌿", "pengumuman": "Lorevia Entertainment RVN 🌿", "achievement": "Lorevia Entertainment RVN 🌿", "history": "Lorevia Entertainment RVN 🌿", "kerjasama": "Lorevia Entertainment RVN 🌿", "dispatch": "Lorevia Entertainment RVN 🌿", "verse": "Lorevia Entertainment RVN 🌿", "medpart": "Lorevia Entertainment RVN 🌿", "struktur": "Lorevia Entertainment RVN 🌿", "guestbox": "Lorevia Entertainment RVN 🌿", "aktivitas": "Lorevia Entertainment RVN 🌿", "video-playlist": "Lorevia Entertainment RVN 🌿", "audio-playlist": "Lorevia Entertainment RVN 🌿", "admin-dashboard": "Lorevia Entertainment RVN 🌿"};
+        const ROUTE_TITLES = {"beranda": "Lorevia Entertainment RVN 🌿", "about": "Lorevia Entertainment RVN 🌿", "member": "Lorevia Entertainment RVN 🌿", "toko": "Lorevia Entertainment RVN 🌿", "checkout": "Lorevia Entertainment RVN 🌿", "pengumuman": "Lorevia Entertainment RVN 🌿", "achievement": "Lorevia Entertainment RVN 🌿", "history": "Lorevia Entertainment RVN 🌿", "kerjasama": "Lorevia Entertainment RVN 🌿", "dispatch": "Lorevia Entertainment RVN 🌿", "verse": "Lorevia Entertainment RVN 🌿", "medpart": "Lorevia Entertainment RVN 🌿", "struktur": "Lorevia Entertainment RVN 🌿", "guestbox": "Lorevia Entertainment RVN 🌿", "aktivitas": "Lorevia Entertainment RVN 🌿", "tonton": "Lorevia Entertainment RVN 🌿", "video-playlist": "Lorevia Entertainment RVN 🌿", "audio-playlist": "Lorevia Entertainment RVN 🌿", "admin-dashboard": "Lorevia Entertainment RVN 🌿"};
 
         let currentRoute = window.PAGE_ROUTE || 'beranda';
         // Akses admin: buka  situs.com/#loreviaadmin lalu masuk dengan nama akun + sandi admin.
@@ -2847,6 +2847,168 @@ async function saveStructure(e) {
 const deleteStructure = i => adminDelete('structure', i, 'anggota struktur');
 
 
+/* ################ Admin Konser & Podcast ################ */
+// Dasbor admin: tab "Konser & Podcast" — jadwal buka/tutup/tayang, video live, iklan podcast, banner iklan, statistik.
+let tvAdm = { edit: null };
+const tvInp = ms => { if (!ms) return ''; const d = new Date(ms), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
+const tvParse = v => { const t = v ? new Date(v).getTime() : 0; return isNaN(t) ? 0 : t; };
+function tvVideoDur(file) {
+    return new Promise(res => {
+        const u = URL.createObjectURL(file), v = document.createElement('video'); v.preload = 'metadata';
+        const done = d => { URL.revokeObjectURL(u); res(d); };
+        v.onloadedmetadata = () => done(isFinite(v.duration) ? Math.ceil(v.duration) : 0); v.onerror = () => done(0); v.src = u;
+        setTimeout(() => done(0), 15000);
+    });
+}
+// Pratinjau alur waktu: dibuka -> tayang -> iklan -> selesai -> ditutup
+function tvFlowHtml(s) {
+    const tl = tvTimeline(s), st = Number(s.startAt) || Number(s.openAt) || 0, ev = [];
+    ev.push([s.openAt, '🎫 Pintu dibuka (tiket bisa diambil)']);
+    ev.push([st, '▶ Siaran live mulai otomatis']);
+    tl.segs.filter(x => x.k === 'ad').forEach((x, i) => ev.push([st + x.start * 1000, `📺 Jeda iklan ${i + 1} (${tvDur(x.len)} termasuk "Kami akan segera kembali")`]));
+    ev.push([st + tl.total * 1000, '⏹ Siaran selesai (total ' + tvDur(tl.total) + ')']);
+    ev.push([s.closeAt, '🔒 Acara ditutup otomatis (komentar & tiket ditutup, hanya bisa tonton ulang + suka)']);
+    return `<ol class="tvad-flow">${ev.filter(e => e[0]).sort((a, b) => a[0] - b[0]).map(e => `<li><b>${escHtml(tvFmt(e[0]))}</b> ${e[1]}</li>`).join('')}</ol>`;
+}
+function renderTontonTab() {
+    const shows = appData.shows || [], ed = tvAdm.edit, cur = ed && ed !== 'new' ? tvById(ed) : null;
+    const f = cur || { type: 'concert', accent: '#ff4fa0' };
+    const adSlot = i => { const a = (f.ads || [])[i] || {}; return `<div class="tvad-ad"><b>Iklan ${i + 1}</b>
+        <label>Video iklan (beberapa detik, maks 25 MB) ${a.mid ? '<em>· sudah ada</em>' : ''}<input type="file" id="tvfAd${i}V" accept="video/*"></label>
+        <label>Foto banner iklan ${a.banner ? '<em>· sudah ada</em>' : ''}<input type="file" id="tvfAd${i}B" accept="image/*"></label>
+        <label>Link tujuan saat banner diklik<input id="tvfAd${i}L" value="${escHtml(a.link || '')}" placeholder="https://..."></label>
+        <label>Muncul di menit ke- (kosongkan = otomatis dibagi rata)<input id="tvfAd${i}A" type="number" min="0" step="0.5" value="${a.at ? a.at / 60 : ''}"></label>
+        <label>Lama tayang jika tanpa video (detik)<input id="tvfAd${i}D" type="number" min="3" max="60" value="${a.mid ? '' : (a.dur || 8)}"></label>
+        ${(a.mid || a.banner) ? `<label class="chk"><input type="checkbox" id="tvfAd${i}X"> Hapus iklan ini</label>` : ''}</div>`; };
+    return `<div class="space-y-6 tvad">
+        <div class="bg-forest-800/60 p-4 rounded-2xl border border-forest-700 text-sm leading-relaxed">
+            <b class="gold-text">Cara kerja:</b> unggah video siaran, atur jam <b>Buka</b>, <b>Tayang</b>, dan <b>Tutup</b>. Siaran tayang otomatis & sinkron di semua perangkat (pemutar tanpa pause/seek, seperti live YouTube). Setelah jam tutup, penonton yang klik poster akan ditanya apakah ingin nonton ulang; komentar & tiket ditutup, hanya suka yang aktif.
+            Iklan (maks. 3) hanya untuk podcast: video dijeda otomatis, muncul layar "Kami akan segera kembali", lalu iklan tayang bersama banner yang bisa diklik. Batas file video 25 MB (disimpan di database). Sama seperti menu Video Playlist, kompres video dulu bila lebih besar.
+        </div>
+        <div class="flex justify-between items-center"><h3 class="font-serif text-xl gold-text">🎪 Daftar Konser & Podcast</h3><button class="px-4 py-2 rounded-lg bg-gold-600 text-black font-bold text-sm" onclick="tvAdm.edit='new';renderView()">+ Tambah</button></div>
+        ${ed ? `<form onsubmit="tvAdmSave(event)" class="bg-forest-800/70 p-4 rounded-2xl border border-gold-600/40 grid gap-3 md:grid-cols-2 text-sm">
+            <h4 class="md:col-span-2 font-bold gold-text">${cur ? 'Ubah' : 'Tambah'} acara</h4>
+            <label>Jenis<select id="tvfType" onchange="document.getElementById('tvfPod').style.display=this.value==='podcast'?'grid':'none'"><option value="concert" ${f.type !== 'podcast' ? 'selected' : ''}>🎤 Konser</option><option value="podcast" ${f.type === 'podcast' ? 'selected' : ''}>🎙️ Podcast</option></select></label>
+            <label>Judul<input id="tvfTitle" required maxlength="80" value="${escHtml(f.title || '')}"></label>
+            <label>Artis / host / tagline<input id="tvfSub" maxlength="100" value="${escHtml(f.subtitle || '')}"></label>
+            <label>Lokasi (venue / studio)<input id="tvfVenue" maxlength="60" value="${escHtml(f.venue || '')}"></label>
+            <label>Warna tiket<input id="tvfAc" type="color" value="${escHtml(f.accent || '#ff4fa0')}"></label>
+            <label>Poster / cover (gambar)<input id="tvfCover" type="file" accept="image/*"></label>
+            <label>🕐 Dibuka (tiket bisa diambil)<input id="tvfOpen" type="datetime-local" required value="${tvInp(f.openAt)}"></label>
+            <label>▶ Mulai tayang live<input id="tvfStart" type="datetime-local" required value="${tvInp(f.startAt || f.openAt)}"></label>
+            <label>🔒 Ditutup otomatis<input id="tvfClose" type="datetime-local" required value="${tvInp(f.closeAt)}"></label>
+            <label>Video siaran (maks 25 MB) ${f.mid ? '<em>· sudah ada, kosongkan jika tidak diganti</em>' : ''}<input id="tvfVideo" type="file" accept="video/*"></label>
+            <label>Thumbnail video (tampil di pemutar sebelum live & saat menunggu) ${f.thumb ? '<em>· sudah ada</em>' : ''}<input id="tvfThumb" type="file" accept="image/*"></label>
+            <label>Durasi video (detik) — otomatis jika upload<input id="tvfDur" type="number" min="1" value="${f.dur || ''}"></label>
+            <div id="tvfPod" class="md:col-span-2 grid gap-3 md:grid-cols-2" style="display:${f.type === 'podcast' ? 'grid' : 'none'}">
+                <label>Banner logo podcast (kosong = logo bawaan)<input id="tvfLogo" type="file" accept="image/*"></label>
+                <label>Foto studio (kosong = studio bawaan)<input id="tvfStudio" type="file" accept="image/*"></label>
+                <div class="md:col-span-2 grid gap-3 md:grid-cols-3">${[0, 1, 2].map(adSlot).join('')}</div>
+            </div>
+            <div class="md:col-span-2 flex gap-2"><button id="tvfBtn" class="px-5 py-2 rounded-lg bg-gold-600 text-black font-bold">Simpan</button><button type="button" class="px-4 py-2 rounded-lg border border-forest-600" onclick="tvAdm.edit=null;renderView()">Batal</button></div>
+            ${cur ? `<div class="md:col-span-2"><b>Alur waktu saat ini</b>${tvFlowHtml(cur)}</div>` : ''}</form>` : ''}
+        <div class="grid gap-3">${shows.length ? shows.map(s => `<div class="bg-forest-800/60 p-4 rounded-2xl border border-forest-700">
+            <div class="flex flex-wrap gap-3 items-center"><div style="width:64px;height:64px;border-radius:12px;background:#0006 center/cover;${s.cover ? `background-image:url('${escHtml(s.cover)}')` : ''}"></div>
+            <div class="flex-1 min-w-[180px]"><b>${s.type === 'podcast' ? '🎙️' : '🎤'} ${escHtml(s.title)}</b> <span class="tvad-b st-${tvStatus(s)}">${TV_LABEL[tvStatus(s)]}</span><div class="text-xs text-gray-400">${escHtml(s.subtitle || '')} · ❤ ${s.likes || 0} · 👁 ${s.views || 0}</div></div>
+            <div class="flex flex-wrap gap-2 text-xs"><button class="px-3 py-1.5 rounded-lg bg-forest-700" onclick="tvAdmStats('${escHtml(String(s.id))}')">📊 Statistik</button><button class="px-3 py-1.5 rounded-lg bg-forest-700" onclick="tvAdm.edit='${escHtml(String(s.id))}';renderView();window.scrollTo(0,0)">✏️ Ubah</button><button class="px-3 py-1.5 rounded-lg bg-forest-700" onclick="tvAdmClear('${escHtml(String(s.id))}')">🧹 Reset chat</button><button class="px-3 py-1.5 rounded-lg bg-red-700 text-white" onclick="tvAdmDel('${escHtml(String(s.id))}')">🗑 Hapus</button></div></div>
+            ${tvFlowHtml(s)}</div>`).join('') : '<p class="text-gray-400 text-sm">Belum ada acara.</p>'}</div>
+        <div class="bg-forest-800/60 p-4 rounded-2xl border border-forest-700 space-y-3"><h3 class="font-serif text-lg gold-text">📣 Banner Iklan Podcast (halaman podcast & ruang tonton)</h3>
+            <form onsubmit="tvBanSave(event)" class="grid gap-2 md:grid-cols-4 text-sm"><label>Judul<input id="tvbT" maxlength="60"></label><label>Foto atau video animasi<input id="tvbF" type="file" accept="image/*,video/*" required></label><label>Link tujuan<input id="tvbL" placeholder="https://..."></label><button id="tvbBtn" class="self-end px-4 py-2 rounded-lg bg-gold-600 text-black font-bold">Tambah banner</button></form>
+            <div class="grid gap-2 md:grid-cols-3">${(appData.podBanners || []).map(b => `<div class="p-2 rounded-xl bg-forest-900/70 border border-forest-700 text-xs">${b.img ? `<img src="${escHtml(b.img)}" style="width:100%;height:70px;object-fit:cover;border-radius:8px">` : '<div style="height:70px;display:grid;place-items:center">🎞 video animasi</div>'}<div class="mt-1 truncate">${escHtml(b.title || 'Banner')} ${b.link ? '→ ' + escHtml(b.link) : ''}</div><button class="mt-1 text-red-400" onclick="tvBanDel('${escHtml(String(b.id))}')">Hapus</button></div>`).join('') || '<p class="text-gray-400 text-xs">Belum ada banner.</p>'}</div></div>
+    </div>`;
+}
+async function tvAdmSave(e) {
+    e.preventDefault();
+    const btn = document.getElementById('tvfBtn'), set = t => { btn.textContent = t; }, g = id => document.getElementById(id);
+    const old = tvAdm.edit && tvAdm.edit !== 'new' ? tvById(tvAdm.edit) : null;
+    btn.disabled = true;
+    try {
+        const o = Object.assign({}, old || {});
+        o.id = o.id || 's_' + Date.now().toString(36);
+        o.type = g('tvfType').value; o.title = g('tvfTitle').value.trim(); o.subtitle = g('tvfSub').value.trim(); o.venue = g('tvfVenue').value.trim(); o.accent = g('tvfAc').value;
+        o.openAt = tvParse(g('tvfOpen').value); o.startAt = tvParse(g('tvfStart').value) || o.openAt; o.closeAt = tvParse(g('tvfClose').value);
+        if (!o.openAt || !o.closeAt) throw new Error('Isi jam buka dan jam tutup.');
+        if (o.startAt < o.openAt) throw new Error('Jam tayang tidak boleh sebelum jam buka.');
+        if (o.closeAt <= o.startAt) throw new Error('Jam tutup harus setelah jam tayang.');
+        set('Mengunggah gambar…');
+        const cv = g('tvfCover').files[0]; if (cv) o.cover = (await uploadMediaFiles([cv], 'show', 200000))[0];
+        if (o.type === 'podcast') {
+            const lg = g('tvfLogo').files[0]; if (lg) o.logo = (await uploadMediaFiles([lg], 'show', 100000))[0];
+            const sd = g('tvfStudio').files[0]; if (sd) o.studio = (await uploadMediaFiles([sd], 'show', 120000))[0];
+        }
+        const th = g('tvfThumb').files[0]; if (th) o.thumb = (await uploadMediaFiles([th], 'show', 150000))[0];
+        const vf = g('tvfVideo').files[0], url = '';
+        if (vf) {
+            if (!vf.type.startsWith('video/')) throw new Error('File siaran harus berupa video.');
+            o.dur = await tvVideoDur(vf);
+            const up = await uploadMediaFile(vf, 'video', set);
+            if (old && old.mid) window.loreviaMedia.del(old.mid, old.chunks || 1);
+            o.mid = up.mid; o.chunks = up.chunks; o.fileType = vf.type || 'video/mp4'; o.videoUrl = '';
+        } else if (url) { o.videoUrl = url; o.mid = ''; o.chunks = 0; }
+        const d = Number(g('tvfDur').value); if (d > 0 && !vf) o.dur = d;
+        if (!o.mid && !o.videoUrl) throw new Error('Unggah file video siaran.');
+        if (!o.dur) throw new Error('Durasi video belum terbaca. Isi kolom durasi (detik).');
+        if (o.type === 'podcast') {
+            const ads = [];
+            for (let i = 0; i < 3; i++) {
+                const prev = ((old && old.ads) || [])[i] || {};
+                if (g('tvfAd' + i + 'X') && g('tvfAd' + i + 'X').checked) { if (prev.mid) window.loreviaMedia.del(prev.mid, prev.chunks || 1); continue; }
+                const a = Object.assign({}, prev, { id: prev.id || 'ad' + i });
+                const av = g('tvfAd' + i + 'V').files[0], ab = g('tvfAd' + i + 'B').files[0];
+                if (av) { set('Mengunggah iklan ' + (i + 1) + '…'); a.dur = await tvVideoDur(av); const up = await uploadMediaFile(av, 'video', set); if (prev.mid) window.loreviaMedia.del(prev.mid, prev.chunks || 1); a.mid = up.mid; a.chunks = up.chunks; a.fileType = av.type || 'video/mp4'; }
+                if (ab) a.banner = (await uploadMediaFiles([ab], 'ad', 70000))[0];
+                a.link = g('tvfAd' + i + 'L').value.trim();
+                const at = parseFloat(g('tvfAd' + i + 'A').value); a.at = at > 0 ? Math.round(at * 60) : 0;
+                if (!a.mid) a.dur = Math.max(3, Math.min(60, parseInt(g('tvfAd' + i + 'D').value, 10) || 8));
+                if (a.mid || a.banner) ads.push(a);
+            }
+            o.ads = ads;
+        } else o.ads = [];
+        set('Menyimpan…');
+        if (!old) { o.likes = 0; o.views = 0; appData.shows = (appData.shows || []).concat([o]); }
+        else appData.shows = appData.shows.map(x => x.id === o.id ? o : x);
+        saveAppData(); const ok = await window.loreviaDbFlush();
+        tvAdm.edit = null; renderView();
+        alert(ok ? 'Acara tersimpan!' : 'Tersimpan di browser, tetapi belum masuk database online. Muat ulang lalu cek lagi.');
+    } catch (err) { console.error(err); alert('Gagal menyimpan: ' + (err.message || err)); btn.disabled = false; btn.textContent = 'Simpan'; }
+}
+async function tvAdmStats(id) {
+    const s = tvById(id); if (!s) return;
+    try {
+        const [tk, pr, ch] = await Promise.all([window.loreviaDoc.where('showTickets', 'showId', id), window.loreviaDoc.where('showPresence', 'showId', id), window.loreviaDoc.where('showChat', 'showId', id)]);
+        const d = await window.loreviaDoc.get('shows', id) || {};
+        alert(`${s.title}\n\nTiket diambil: ${tk.length}\nSedang menonton: ${pr.filter(x => x.ts > tvNow() - 50000).length}\nKomentar: ${ch.length}\nSuka: ${d.likes || 0}\nTayangan: ${d.views || 0}`);
+    } catch (e) { alert('Gagal memuat statistik: ' + (e.message || e)); }
+}
+async function tvAdmWipe(id, coll) { const rows = await window.loreviaDoc.where(coll, 'showId', id); for (const r of rows) await window.loreviaDoc.del(coll, r._id); return rows.length; }
+async function tvAdmClear(id) { if (!confirm('Hapus semua komentar acara ini?')) return; try { const n = await tvAdmWipe(id, 'showChat'); alert(n + ' komentar dihapus.'); } catch (e) { alert('Gagal: ' + (e.message || e)); } }
+async function tvAdmDel(id) {
+    const s = tvById(id); if (!s || !confirm('Hapus "' + s.title + '" beserta tiket, komentar, dan videonya?')) return;
+    try {
+        if (s.mid) await window.loreviaMedia.del(s.mid, s.chunks || 1);
+        for (const a of (s.ads || [])) if (a.mid) await window.loreviaMedia.del(a.mid, a.chunks || 1);
+        await tvAdmWipe(id, 'showChat'); await tvAdmWipe(id, 'showTickets'); await tvAdmWipe(id, 'showPresence');
+    } catch (e) { console.warn(e); }
+    appData.shows = appData.shows.filter(x => x.id !== id); saveAppData(); await window.loreviaDbFlush(); renderView();
+}
+async function tvBanSave(e) {
+    e.preventDefault();
+    const btn = document.getElementById('tvbBtn'), file = document.getElementById('tvbF').files[0]; if (!file) return;
+    btn.disabled = true;
+    try {
+        const b = { id: 'b_' + Date.now().toString(36), title: document.getElementById('tvbT').value.trim(), link: document.getElementById('tvbL').value.trim() };
+        if (file.type.startsWith('video/')) { const up = await uploadMediaFile(file, 'video', t => { btn.textContent = t; }); b.mid = up.mid; b.chunks = up.chunks; b.fileType = file.type; }
+        else b.img = (await uploadMediaFiles([file], 'ban', 500000))[0];
+        appData.podBanners = (appData.podBanners || []).concat([b]); saveAppData(); await window.loreviaDbFlush(); renderView();
+    } catch (err) { alert('Gagal: ' + (err.message || err)); btn.disabled = false; btn.textContent = 'Tambah banner'; }
+}
+async function tvBanDel(id) {
+    const b = (appData.podBanners || []).find(x => x.id === id); if (!b || !confirm('Hapus banner ini?')) return;
+    if (b.mid) window.loreviaMedia.del(b.mid, b.chunks || 1);
+    appData.podBanners = appData.podBanners.filter(x => x.id !== id); saveAppData(); await window.loreviaDbFlush(); renderView();
+}
+
+
 /* ################ Pemotong foto ################ */
 // Pemotong foto 1:1: geser untuk mengatur posisi, geser slider untuk memperbesar. Hasil JPEG 640x640 yang dikecilkan agar muat di database.
 function openCropper(file, opts) {
@@ -3941,32 +4103,52 @@ function memberAge(dob) {
     if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) a--;
     return a >= 0 && a < 100 ? a : '';
 }
+function memberTitle(m) { return m.stageName || m.name || ''; }
+function memberTileHtml(m, i) {
+    const nm = memberTitle(m);
+    return `<button type="button" class="mp-tile" style="animation-delay:${Math.min(i, 24) * 40}ms" onclick="openMember('${escHtml(String(m.id))}')" aria-label="Lihat profil ${escHtml(nm)}">
+        <span class="mp-ph">${m.img ? `<img src="${escHtml(m.img)}" alt="" loading="lazy">` : `<b>${escHtml(nm.charAt(0).toUpperCase())}</b>`}</span>
+        <span class="mp-nm">${escHtml(nm)}</span></button>`;
+}
+// Daftar member dikelompokkan per generasi: "⭐ Member Gen 1", "⭐ Member Gen 2", ...
 function memberCardsHtml() {
     const q = memberQuery.trim().toLowerCase();
     const list = (appData.members || []).filter(m =>
         (memberGen === 'all' || m.genId === memberGen) &&
-        (!q || String(m.name || m.stageName || '').toLowerCase().includes(q) || String(m.faceClaim || '').toLowerCase().includes(q)));
-    if (!list.length) return `<div class="col-span-full text-center py-14 bg-forest-800/40 rounded-2xl border border-forest-700"><p class="text-gray-400 text-sm">${q ? 'Tidak ada member yang cocok dengan pencarianmu.' : 'Belum ada member.'}</p></div>`;
-    return list.map((m, i) => {
-        const nm = m.name || m.stageName || '';
-        return `<button type="button" class="mem-circle" style="animation-delay:${Math.min(i, 24) * 45}ms" onclick="openMember('${escHtml(String(m.id))}')" aria-label="Lihat profil member">
-            <span class="mem-photo">${m.img ? `<img src="${escHtml(m.img)}" alt="" loading="lazy">` : `<b>${escHtml(nm.charAt(0).toUpperCase())}</b>`}</span></button>`;
-    }).join('');
+        (!q || String(m.name || '').toLowerCase().includes(q) || String(m.stageName || '').toLowerCase().includes(q) || String(m.faceClaim || '').toLowerCase().includes(q)));
+    if (!list.length) return `<div class="mp-empty">${q ? 'Tidak ada member yang cocok dengan pencarianmu.' : 'Belum ada member yang ditambahkan.'}</div>`;
+    const gens = appData.generations || [];
+    const groups = gens.map(g => ({ g, items: list.filter(m => m.genId === g.id) })).filter(x => x.items.length);
+    const rest = list.filter(m => !gens.some(g => g.id === m.genId));
+    if (rest.length) groups.push({ g: { id: '', name: 'Member' }, items: rest });
+    let i = 0;
+    return groups.map(x => `<section class="mp-sec"><h3 class="mp-h"><span>⭐</span> Member ${escHtml(x.g.name)}</h3><div class="mp-grid">${x.items.map(m => memberTileHtml(m, i++)).join('')}</div></section>`).join('');
 }
+// Halaman profil member (satu halaman penuh, bukan pop-up), seperti referensi: foto besar, nama, badge generasi, baris info.
+function memberProfileHtml(m) {
+    const nm = memberTitle(m), full = m.name && m.name !== nm ? m.name : '', age = memberAge(m.dob);
+    const row = (k, v) => `<div class="mp-row"><span>${k}</span><b>${v}</b></div>`;
+    return `<div class="mp-wrap"><button type="button" class="mp-back" onclick="closeMember()">← Kembali ke Members</button>
+        <article class="mp-card">
+            <span class="mp-big">${m.img ? `<img src="${escHtml(m.img)}" alt="${escHtml(nm)}">` : `<b>${escHtml(nm.charAt(0).toUpperCase())}</b>`}</span>
+            <h2 class="mp-name">${escHtml(nm)}</h2>
+            ${full ? `<p class="mp-full">${escHtml(full)}</p>` : ''}
+            <span class="mp-badge">${escHtml(genName(m.genId) || 'Member')}</span>
+            <div class="mp-rows">
+                ${row('Generasi', escHtml(genName(m.genId) || '-'))}
+                ${row('Date of Birth', m.dob ? escHtml(fmtDate(m.dob)) + (age !== '' ? ' (' + age + ' th)' : '') : '-')}
+                ${row('Face Claim', escHtml(m.faceClaim || '-'))}
+                ${row('TikTok', m.tiktok ? `<a href="${escHtml(m.tiktok)}" target="_blank" rel="noopener noreferrer nofollow">🎵 Lihat TikTok</a>` : '-')}
+            </div>
+        </article></div>`;
+}
+let memberOpenId = null;
 function openMember(id) {
-    const m = (appData.members || []).find(x => String(x.id) === String(id)); if (!m) return;
-    const nm = m.name || m.stageName || '', age = memberAge(m.dob);
-    let ov = document.getElementById('memberModal');
-    if (!ov) { ov = document.createElement('div'); ov.id = 'memberModal'; ov.addEventListener('click', e => { if (e.target === ov) closeMember(); }); document.body.appendChild(ov); }
-    ov.innerHTML = `<div class="mm-card"><button type="button" class="mm-x" onclick="closeMember()" aria-label="Tutup">&times;</button>
-        <span class="mm-photo">${m.img ? `<img src="${escHtml(m.img)}" alt="${escHtml(nm)}">` : `<b>${escHtml(nm.charAt(0).toUpperCase())}</b>`}</span>
-        <span class="mm-gen">${escHtml(genName(m.genId))}</span><h3>${escHtml(nm)}</h3>
-        <dl><div><dt>Date of Birth</dt><dd>${m.dob ? escHtml(fmtDate(m.dob)) + (age !== '' ? ' (' + age + ' th)' : '') : '-'}</dd></div>
-        <div><dt>Face Claim</dt><dd>${escHtml(m.faceClaim || '-')}</dd></div></dl>
-        ${m.tiktok ? `<a href="${escHtml(m.tiktok)}" target="_blank" rel="noopener noreferrer nofollow" class="member-tiktok">Buka TikTok</a>` : ''}</div>`;
-    ov.classList.add('open');
+    memberOpenId = String(id);
+    renderView();
+    const sc = document.querySelector('.vs'); window.scrollTo({ top: 0 });
 }
-function closeMember() { const ov = document.getElementById('memberModal'); if (ov) ov.classList.remove('open'); }
+function closeMember() { memberOpenId = null; renderView(); }
 function setMemberGen(id) { memberGen = id; renderView(); }
 function onMemberSearch(v) {
     memberQuery = v;
@@ -3978,21 +4160,20 @@ function renderView_member() {
     const content = document.getElementById('appContent');
     if (currentRoute !== 'toko') stopPromoBanner();
     if (currentRoute === 'member') {
+        const open = memberOpenId && (appData.members || []).find(x => String(x.id) === memberOpenId);
+        if (open) { content.innerHTML = memberProfileHtml(open); animatePageReveal(); return; }
+        memberOpenId = null;
         const gens = appData.generations || [];
         if (memberGen !== 'all' && !gens.some(g => g.id === memberGen)) memberGen = 'all';
-        const count = id => (appData.members || []).filter(m => id === 'all' || m.genId === id).length;
         content.innerHTML = `
-            <div class="max-w-6xl mx-auto py-8 space-y-6">
-                <div class="text-center">
-                    <h2 class="font-serif text-3xl md:text-4xl font-bold gold-text">Members / Artis</h2>
-                    <p class="text-gray-300 mt-1">Ketuk lingkaran untuk melihat profil member.</p>
+            <div class="mp-wrap">
+                <div class="mp-hero"><h2>Members / Artis</h2><p>Ketuk kartu member untuk melihat profil lengkapnya.</p></div>
+                <div class="mp-filter">
+                    <div class="mp-search"><span>🔍</span><input type="search" id="memberSearch" value="${escHtml(memberQuery)}" oninput="onMemberSearch(this.value)" placeholder="Cari nama member..." autocomplete="off"></div>
+                    <button onclick="setMemberGen('all')" class="mp-chip ${memberGen === 'all' ? 'on' : ''}">Semua</button>
+                    ${gens.map(g => `<button onclick="setMemberGen('${escHtml(g.id)}')" class="mp-chip ${memberGen === g.id ? 'on' : ''}">${escHtml(g.name)}</button>`).join('')}
                 </div>
-                <div class="member-search"><input type="search" id="memberSearch" value="${escHtml(memberQuery)}" oninput="onMemberSearch(this.value)" placeholder="Cari nama atau face claim..." autocomplete="off"></div>
-                <div class="flex flex-wrap justify-center gap-2">
-                    <button onclick="setMemberGen('all')" class="chip ${memberGen === 'all' ? 'on' : ''}">Semua (${count('all')})</button>
-                    ${gens.map(g => `<button onclick="setMemberGen('${escHtml(g.id)}')" class="chip ${memberGen === g.id ? 'on' : ''}">${escHtml(g.name)} (${count(g.id)})</button>`).join('')}
-                </div>
-                <div id="memberGrid" class="mem-grid" data-no-reveal>${memberCardsHtml()}</div>
+                <div id="memberGrid" data-no-reveal>${memberCardsHtml()}</div>
             </div>`;
     }
     animatePageReveal();
@@ -7248,6 +7429,503 @@ function renderView_aktivitas() {
 }
 
 
+// ======== Halaman: tonton ========
+// Halaman "Konser & Podcast" (route: tonton): nonton konser & podcast siaran langsung terjadwal.
+// Alur konser : poster -> nama -> tiket -> animasi scan -> pilih kursi -> bayar (gratis) -> ruang konser (live sinkron, tanpa pause/seek).
+// Alur podcast: poster -> nama -> tiket -> scan -> kursi bioskop -> gratis -> studio bioskop (live + iklan + komentar).
+// Jadwal buka/tutup/tayang diatur admin; jam server dipakai supaya semua perangkat sinkron.
+const TV_BUMP = 5;   // detik layar "Kami akan segera kembali" sebelum iklan
+const TV_SPONSORS = [
+    { n: 'Lorevia Spotlight Cam', i: 'tonton/sp-lsc.jpg' },
+    { n: 'AVOR Company', i: 'tonton/sp-avor.jpg' },
+    { n: 'Lorevia Verse', i: 'tonton/sp-verse.jpg' }
+];
+const TV_PODCAST_LOGO = 'tonton/podcast-logo.jpg';
+const TV_STUDIOS = ['tonton/studio1.jpg', 'tonton/studio2.jpg'];
+let tvTab = 'concert';
+let tvOff = 0;
+(function () {
+    try {
+        fetch((location.pathname || '/'), { method: 'HEAD', cache: 'no-store' }).then(r => {
+            const d = Date.parse(r.headers.get('date') || '');
+            if (d && Math.abs(d - Date.now()) < 864e5) tvOff = d - Date.now();
+        }).catch(() => {});
+    } catch (e) {}
+})();
+const tvNow = () => Date.now() + tvOff;
+const tvLS = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+function tvCid() { let c = tvLS.get('lv_cid', ''); if (!c) { c = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); tvLS.set('lv_cid', c); } return c; }
+const tvShows = () => (appData.shows || []).filter(s => s && s.title);
+const tvById = id => (appData.shows || []).find(s => String(s.id) === String(id));
+const tvFmt = (ms, withDate) => { if (!ms) return '-'; const d = new Date(ms); return (withDate === false ? '' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) + ' · ') + d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':'); };
+const tvDur = sec => { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+
+// ---------- Garis waktu siaran (konten + jeda iklan) ----------
+function tvTimeline(s) {
+    const dur = Math.max(1, Number(s.dur) || 0);
+    const ads = (s.type === 'podcast' ? (s.ads || []) : []).filter(a => a && (a.mid || a.url || a.banner)).slice(0, 3);
+    const n = ads.length;
+    const pts = ads.map((a, i) => { const at = Number(a.at); return { a, at: at > 0 && at < dur ? at : Math.round(dur * (i + 1) / (n + 1)) }; }).sort((x, y) => x.at - y.at);
+    const segs = []; let pos = 0, t = 0;
+    pts.forEach(p => {
+        if (p.at > pos) { segs.push({ k: 'c', start: t, len: p.at - pos, from: pos }); t += p.at - pos; pos = p.at; }
+        const adLen = Number(p.a.dur) || 0, len = TV_BUMP + adLen;
+        segs.push({ k: 'ad', start: t, len, ad: p.a, adLen }); t += len;
+    });
+    if (pos < dur) { segs.push({ k: 'c', start: t, len: dur - pos, from: pos }); t += dur - pos; }
+    return { segs, total: t, dur };
+}
+// status: soon (belum dibuka) | open (dibuka, belum tayang) | live (sedang tayang) | ended (siaran selesai, belum ditutup) | closed
+function tvStatus(s, now) {
+    now = now || tvNow();
+    const tl = tvTimeline(s), st = Number(s.startAt) || Number(s.openAt) || 0;
+    if (!s.dur && !s.mid && !s.videoUrl) return now < (s.openAt || 0) ? 'soon' : (now >= (s.closeAt || Infinity) ? 'closed' : 'open');
+    if (now < (s.openAt || 0)) return 'soon';
+    if (s.closeAt && now >= s.closeAt) return 'closed';
+    if (now < st) return 'open';
+    return now < st + tl.total * 1000 ? 'live' : 'ended';
+}
+const TV_LABEL = { soon: 'SEGERA', open: 'DIBUKA', live: '● LIVE', ended: 'SELESAI', closed: 'DITUTUP' };
+
+// ---------- Media (potongan Firestore -> blob) ----------
+const tvBlobs = {};
+async function tvMedia(mid, chunks, type, prog) {
+    if (tvBlobs[mid]) return tvBlobs[mid];
+    const parts = await window.loreviaMedia.get(mid, chunks, prog);
+    const arr = parts.map(p => { const bin = atob(p), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; });
+    return (tvBlobs[mid] = URL.createObjectURL(new Blob(arr, { type: type || 'video/mp4' })));
+}
+const tvSrc = (o, prog) => o.url ? Promise.resolve(o.url) : (o.mid ? tvMedia(o.mid, o.chunks || 1, o.fileType, prog) : Promise.resolve(''));
+
+// ---------- Komponen bersama ----------
+function tvSponsorsHtml() {
+    const row = TV_SPONSORS.map(x => `<span class="tv-sp"><img src="${x.i}" alt="${escHtml(x.n)}"><b>${escHtml(x.n)}</b></span>`).join('');
+    return `<div class="tv-spons" aria-label="Sponsor"><small>SPONSOR</small><div class="tv-spons-w"><div class="tv-spons-track">${row.repeat(4)}</div></div></div>`;
+}
+let tvBanIdx = 0, tvBanTimer = null;
+function tvBannersHtml() {
+    const list = (appData.podBanners || []).filter(b => b && (b.img || b.mid));
+    if (!list.length) return '';
+    return `<div class="tv-ban" id="tvBan">${list.map((b, i) => `<a class="tv-ban-i${i === 0 ? ' on' : ''}" data-i="${i}" ${b.link ? `href="${escHtml(b.link)}" target="_blank" rel="noopener noreferrer nofollow"` : ''}>
+        ${b.mid ? `<video muted loop playsinline autoplay data-mid="${escHtml(b.mid)}" data-n="${b.chunks || 1}" data-t="${escHtml(b.fileType || 'video/mp4')}"></video>` : `<img src="${escHtml(b.img)}" alt="${escHtml(b.title || 'Iklan')}">`}</a>`).join('')}
+        <span class="tv-ban-tag">IKLAN</span>${list.length > 1 ? `<div class="tv-ban-dots">${list.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</div>` : ''}</div>`;
+}
+function tvBannersInit() {
+    clearInterval(tvBanTimer);
+    const root = document.getElementById('tvBan'); if (!root) return;
+    root.querySelectorAll('video[data-mid]').forEach(v => { tvMedia(v.dataset.mid, +v.dataset.n, v.dataset.t).then(u => { v.src = u; v.play().catch(() => {}); }).catch(() => {}); });
+    const items = root.querySelectorAll('.tv-ban-i'), dots = root.querySelectorAll('.tv-ban-dots i');
+    if (items.length < 2) return;
+    tvBanIdx = 0;
+    tvBanTimer = setInterval(() => {
+        if (!document.body.contains(root)) { clearInterval(tvBanTimer); return; }
+        tvBanIdx = (tvBanIdx + 1) % items.length;
+        items.forEach((e, i) => e.classList.toggle('on', i === tvBanIdx)); dots.forEach((e, i) => e.classList.toggle('on', i === tvBanIdx));
+    }, 5000);
+}
+function tvCardHtml(s) {
+    const st = tvStatus(s), pod = s.type === 'podcast';
+    return `<button type="button" class="tv-card ${pod ? 'pod' : 'con'} st-${st}" onclick="tvOpenShow('${escHtml(String(s.id))}')" style="--ac:${escHtml(s.accent || (pod ? '#e0a526' : '#ff4fa0'))}">
+        <span class="tv-card-img">${(s.cover || s.thumb) ? `<img src="${escHtml(s.cover || s.thumb)}" alt="${escHtml(s.title)}" loading="lazy">` : `<b>${pod ? '🎙️' : '🎤'}</b>`}<em class="tv-badge">${TV_LABEL[st]}</em></span>
+        <span class="tv-card-b"><strong>${escHtml(s.title)}</strong><small>${escHtml(s.subtitle || '')}</small>
+        <span class="tv-card-d">${st === 'soon' ? 'Dibuka ' + tvFmt(s.openAt) : st === 'closed' ? 'Acara ditutup · tonton ulang' : (pod ? '🍿 ' : '🎫 ') + 'Tayang ' + tvFmt(s.startAt || s.openAt)}</span></span></button>`;
+}
+function tvListHtml(type) {
+    const list = tvShows().filter(s => s.type === type).sort((a, b) => (b.startAt || b.openAt || 0) - (a.startAt || a.openAt || 0));
+    const order = { live: 0, open: 1, soon: 2, ended: 3, closed: 4 };
+    list.sort((a, b) => order[tvStatus(a)] - order[tvStatus(b)]);
+    if (!list.length) return `<div class="tv-empty">${type === 'concert' ? '🎤 Belum ada konser dijadwalkan. Nantikan segera!' : '🎙️ Belum ada podcast dijadwalkan. Nantikan segera!'}</div>`;
+    return `<div class="tv-grid">${list.map(tvCardHtml).join('')}</div>`;
+}
+function tvSetTab(t) { tvTab = t; renderView(); }
+let tvRefresh = null;
+function renderView_tonton() {
+    const content = document.getElementById('appContent');
+    if (currentRoute !== 'toko') stopPromoBanner();
+    if (currentRoute === 'tonton') {
+        const pod = tvTab === 'podcast';
+        content.innerHTML = `<div class="tv-page ${pod ? 'is-pod' : 'is-con'}">
+            <div class="tv-hero"><h2>${pod ? 'Lorevia Podcast' : 'Lorevia Concert'}</h2><p>${pod ? 'Nonton podcast siaran langsung di studio bioskop Lorevia.' : 'Beli tiket gratis, pilih kursi, dan nonton konser live bersama Loreviaans.'}</p></div>
+            <div class="tv-tabs"><button class="${!pod ? 'on' : ''}" onclick="tvSetTab('concert')">🎤 Konser</button><button class="${pod ? 'on' : ''}" onclick="tvSetTab('podcast')">🎙️ Podcast</button></div>
+            ${pod ? tvSponsorsHtml() + `<div class="tv-brand"><img class="tv-brand-logo" src="${TV_PODCAST_LOGO}" alt="Lorevia Podcast"><div class="tv-brand-st">${TV_STUDIOS.map(x => `<img src="${x}" alt="Studio Lorevia Podcast" loading="lazy">`).join('')}</div></div>` + tvBannersHtml() : ''}
+            <h3 class="tv-sec">${pod ? '🍿 Sedang Tayang & Akan Datang' : '🎫 Jadwal Konser'}</h3>
+            ${tvListHtml(pod ? 'podcast' : 'concert')}</div>`;
+        tvBannersInit();
+        clearInterval(tvRefresh);
+        tvRefresh = setInterval(() => { if (currentRoute !== 'tonton') { clearInterval(tvRefresh); return; } if (!document.getElementById('tvOv') && !document.getElementById('tvRoom')) { const g = content.querySelector('.tv-grid,.tv-empty'); if (g) g.outerHTML = tvListHtml(tvTab === 'podcast' ? 'podcast' : 'concert'); } }, 20000);
+    }
+    animatePageReveal();
+}
+
+// ================= ALUR TIKET =================
+let tvF = null, tvUnwatch = null;   // tvF = { id, step, name, tno, sec, key, taken:Set }
+const tvHash = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+function tvBarcode(seed, vertical) {
+    let h = tvHash(seed), x = 0, bars = '';
+    while (x < 150) { h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; const w = 1 + (h % 4), g = 1 + ((h >> 5) % 3); bars += vertical ? `<rect x="0" y="${x}" width="40" height="${w}"/>` : `<rect x="${x}" y="0" width="${w}" height="40"/>`; x += w + g; }
+    return vertical ? `<svg viewBox="0 0 40 150" preserveAspectRatio="none">${bars}</svg>` : `<svg viewBox="0 0 150 40" preserveAspectRatio="none">${bars}</svg>`;
+}
+function tvTicketHtml(s, t, scan) {
+    const pod = s.type === 'podcast', ac = s.accent || (pod ? '#e0a526' : '#ff4fa0');
+    const seatTxt = t.key ? (pod ? t.row : t.sec) : 'XX';
+    return `<div class="tv-tk ${pod ? 'pod' : ''} ${scan ? 'scan' : ''}" style="--ac:${escHtml(ac)}">
+        <div class="tv-tk-l"><small>LOREVIA ENTERTAINMENT PRESENTS</small><h3>${escHtml(s.title)}</h3><p>${escHtml(s.subtitle || '')}</p>
+            <div class="tv-tk-chip">${escHtml(tvFmt(s.startAt || s.openAt, true).split(' · ')[0])}</div>
+            <div class="tv-tk-row"><span>${pod ? 'MULAI' : 'DOORS'}:<b>${escHtml(tvFmt(s.startAt || s.openAt, false))}</b></span><span>${escHtml(s.venue || (pod ? 'Studio Bioskop' : 'Lorevia Arena'))}</span></div>
+            ${t.name ? `<i class="tv-tk-nm">🎟 ${escHtml(t.name)}</i>` : ''}</div>
+        <div class="tv-tk-img" style="${s.cover ? `background-image:url('${escHtml(s.cover)}')` : ''}"></div>
+        <div class="tv-tk-stub"><span class="tv-tk-bar">${tvBarcode(t.tno || 'LV', true)}</span><span class="tv-tk-no">TICKET NUMBER: ${escHtml(t.tno || '—')}</span>
+            <span class="tv-tk-cells"><b><small>${pod ? 'Row' : 'Section'}</small>${escHtml(String(seatTxt))}</b><b><small>${pod ? 'Seat' : 'Row'}</small>${escHtml(String(t.key ? (pod ? t.no : t.row) : 'XX'))}</b>${pod ? '' : `<b><small>Seat</small>${escHtml(String(t.key ? t.no : 'XX'))}</b>`}</span></div></div>`;
+}
+function tvOvEl() {
+    let ov = document.getElementById('tvOv');
+    if (!ov) { ov = document.createElement('div'); ov.id = 'tvOv'; document.body.appendChild(ov); document.documentElement.classList.add('tv-lock'); }
+    return ov;
+}
+function tvOvClose() {
+    const ov = document.getElementById('tvOv'); if (ov) ov.remove();
+    document.documentElement.classList.remove('tv-lock');
+    if (tvUnwatch) { tvUnwatch(); tvUnwatch = null; }
+    tvF = null;
+}
+function tvModal(html) {
+    const ov = tvOvEl(); ov.className = 'tv-ov-modal';
+    ov.innerHTML = `<div class="tv-dlg">${html}</div>`;
+}
+function tvOpenShow(id) {
+    const s = tvById(id); if (!s) return;
+    const st = tvStatus(s), pod = s.type === 'podcast';
+    if (st === 'soon') return tvModal(`<div class="tv-dlg-ic">⏳</div><h3>Belum dibuka</h3><p>${escHtml(s.title)} dibuka pada <b>${escHtml(tvFmt(s.openAt))}</b>. Sampai jumpa nanti!</p><div class="tv-dlg-b"><button onclick="tvOvClose()" class="tv-btn">Oke</button></div>`);
+    if (st === 'closed') {
+        const can = s.mid || s.videoUrl;
+        return tvModal(`<div class="tv-dlg-ic">🔒</div><h3>Maaf, acara sudah ditutup</h3><p>${can ? 'Ingin nonton ulang live yang disiarkan?' : 'Rekaman acara ini belum tersedia.'}</p><div class="tv-dlg-b">${can ? `<button class="tv-btn" onclick="tvOvClose();tvEnter('${escHtml(String(s.id))}',true)">Ya, nonton ulang</button>` : ''}<button class="tv-btn ghost" onclick="tvOvClose()">Tidak</button></div>`);
+    }
+    const saved = tvLS.get('lv_tix_' + s.id, null);
+    if (saved && saved.key) return tvEnter(s.id, false);
+    tvF = { id: String(s.id), step: 'name', name: saved && saved.name || '', tno: '', sec: null, key: '', taken: new Set() };
+    tvStep();
+}
+function tvStep() {
+    const s = tvById(tvF.id); if (!s) return tvOvClose();
+    const pod = s.type === 'podcast', ov = tvOvEl();
+    ov.className = 'tv-ov-flow ' + (pod ? 'pod' : 'con');
+    const head = `<div class="tv-fh"><button class="tv-x" onclick="tvOvClose()" aria-label="Tutup">×</button><span>${pod ? '🍿 Tiket Podcast' : '🎫 Tiket Konser'} · ${escHtml(s.title)}</span></div>`;
+    const spons = pod ? tvSponsorsHtml() : '';
+    if (tvF.step === 'name') {
+        ov.innerHTML = head + spons + `<div class="tv-fb"><div class="tv-name"><h3>Siapa namamu?</h3><p>Nama ini akan tertulis di tiket dan dipakai saat berkomentar.</p>
+            <input id="tvName" maxlength="24" value="${escHtml(tvF.name)}" placeholder="Nama kamu" autocomplete="off"><button class="tv-btn" onclick="tvNameOk()">Dapatkan Tiket 🎟</button></div></div>`;
+        return;
+    }
+    if (tvF.step === 'scan') {
+        ov.innerHTML = head + spons + `<div class="tv-fb tv-scanwrap"><div class="tv-gate"><div class="tv-door l"></div><div class="tv-door r"></div></div>
+            <div class="tv-scanner"><div class="tv-sc-t">${tvTicketHtml(s, { name: tvF.name, tno: tvF.tno }, true)}</div><i class="tv-laser"></i></div>
+            <div class="tv-sc-msg"><span class="a">Memindai tiket…</span><span class="b">✓ TIKET VALID</span><span class="c">${pod ? 'Selamat datang di studio bioskop!' : 'Selamat datang di arena konser!'}</span></div></div>`;
+        return;
+    }
+    if (tvF.step === 'seat') {
+        ov.innerHTML = head + spons + `<div class="tv-fb"><div class="tv-seatwrap">${pod ? tvCinemaHtml(s) : (tvF.sec ? tvConcertSeatsHtml(s) : tvPlanHtml(s))}</div></div>`;
+        return;
+    }
+    if (tvF.step === 'pay') {
+        const lbl = tvSeatLabel(s, tvF);
+        ov.innerHTML = head + spons + `<div class="tv-fb"><div class="tv-pay"><h3>Pembayaran</h3>
+            <div class="tv-pay-r"><span>Acara</span><b>${escHtml(s.title)}</b></div><div class="tv-pay-r"><span>Nama</span><b>${escHtml(tvF.name)}</b></div>
+            <div class="tv-pay-r"><span>Kursi</span><b>${escHtml(lbl)}</b></div><div class="tv-pay-r"><span>Harga tiket</span><b class="free">Rp 0 · GRATIS</b></div>
+            <p class="tv-pay-n">Tiket ini gratis. Tidak ada pembayaran yang dibutuhkan.</p>
+            <button class="tv-btn" id="tvPayBtn" onclick="tvPay()">Konfirmasi Tiket Gratis</button><button class="tv-btn ghost" onclick="tvF.step='seat';tvStep()">Ganti kursi</button></div></div>`;
+        return;
+    }
+    if (tvF.step === 'done') {
+        const t = tvLS.get('lv_tix_' + s.id, {});
+        ov.innerHTML = head + spons + `<div class="tv-fb"><div class="tv-done"><h3>🎉 Tiket kamu siap!</h3>${tvTicketHtml(s, t)}
+            <button class="tv-btn" onclick="tvOvClose();tvEnter('${escHtml(String(s.id))}',false)">${pod ? 'Masuk Studio' : 'Masuk Arena'} →</button></div></div>`;
+    }
+}
+function tvSeatLabel(s, t) { return s.type === 'podcast' ? `Baris ${t.row} · Kursi ${t.no}` : `Section ${t.sec} · Baris ${t.row} · Kursi ${t.no}`; }
+function tvNameOk() {
+    const v = (document.getElementById('tvName').value || '').trim().replace(/\s+/g, ' ');
+    if (v.length < 2) { document.getElementById('tvName').focus(); return; }
+    tvF.name = v.slice(0, 24); tvF.tno = ('LV' + tvHash(tvF.id + tvCid() + tvF.name).toString(36) + Date.now().toString(36).slice(-3)).toUpperCase();
+    tvF.step = 'scan'; tvStep();
+    if (tvUnwatch) tvUnwatch();
+    tvUnwatch = window.loreviaDoc.watch('showTickets', [['showId', tvF.id]], ch => {
+        ch.forEach(c => { if (c.type === 'removed') tvF.taken.delete(c.data.seat); else tvF.taken.add(c.data.seat); });
+        if (tvF && tvF.step === 'seat') tvStep();
+    });
+    setTimeout(() => { if (tvF && tvF.step === 'scan') { tvF.step = 'seat'; tvStep(); } }, 4600);
+}
+// --- Konser: denah seperti seating plan (panggung di atas, lantai F1–F8, ring 1–12 & 13–28) ---
+function tvArc(cx, cy, r1, r2, a1, a2) {
+    const p = (r, a) => [(cx + r * Math.cos(a * Math.PI / 180)).toFixed(1), (cy + r * Math.sin(a * Math.PI / 180)).toFixed(1)];
+    const [x1, y1] = p(r2, a1), [x2, y2] = p(r2, a2), [x3, y3] = p(r1, a2), [x4, y4] = p(r1, a1);
+    return `M${x1} ${y1} A${r2} ${r2} 0 0 1 ${x2} ${y2} L${x3} ${y3} A${r1} ${r1} 0 0 0 ${x4} ${y4}Z`;
+}
+function tvSecFull(sec) { let n = 0; for (let r = 1; r <= 6; r++) for (let q = 1; q <= 10; q++) if (tvF.taken.has(`${sec}-${r}-${q}`)) n++; return n; }
+function tvPlanHtml(s) {
+    const secs = [];
+    for (let i = 0; i < 8; i++) { const col = i % 4, row = i >> 2; secs.push({ id: 'F' + (i + 1), d: null, x: 168 + col * 58, y: 70 + row * 56, w: 52, h: 48 }); }
+    const ring = (n, r1, r2, from, to, off) => { for (let i = 0; i < n; i++) { const a = (to - from) / n; secs.push({ id: String(off + i), d: tvArc(300, 120, r1, r2, from + i * a + 1, from + (i + 1) * a - 1), lab: [300 + (r1 + r2) / 2 * Math.cos((from + (i + .5) * a) * Math.PI / 180), 120 + (r1 + r2) / 2 * Math.sin((from + (i + .5) * a) * Math.PI / 180)] }); } };
+    ring(12, 130, 178, 5, 175, 1); ring(16, 184, 236, 2, 178, 13);
+    const sv = secs.map(x => {
+        const full = tvSecFull(x.id) >= 60;
+        return x.d ? `<g class="tv-sec${full ? ' full' : ''}" onclick="tvPickSec('${x.id}')"><path d="${x.d}"/><text x="${x.lab[0].toFixed(1)}" y="${(x.lab[1] + 4).toFixed(1)}">${x.id}</text></g>`
+            : `<g class="tv-sec${full ? ' full' : ''}" onclick="tvPickSec('${x.id}')"><rect x="${x.x}" y="${x.y}" width="${x.w}" height="${x.h}" rx="5"/><text x="${x.x + x.w / 2}" y="${x.y + x.h / 2 + 5}">${x.id}</text></g>`;
+    }).join('');
+    return `<h3 class="tv-sh">Pilih Section</h3><p class="tv-sp-n">Ketuk section di denah untuk memilih kursi.</p>
+        <svg class="tv-plan" viewBox="0 0 600 400"><rect x="215" y="6" width="170" height="52" rx="3" class="stg"/><text x="300" y="38" class="stgt">STAGE</text>${sv}</svg>
+        <div class="tv-leg"><span><i class="g"></i>Tersedia</span><span><i class="r"></i>Penuh</span></div>`;
+}
+function tvPickSec(sec) { tvF.sec = sec; tvF.key = ''; tvStep(); }
+function tvConcertSeatsHtml(s) {
+    let rows = '';
+    for (let r = 1; r <= 6; r++) {
+        let c = '';
+        for (let q = 1; q <= 10; q++) { const k = `${tvF.sec}-${r}-${q}`, tk = tvF.taken.has(k), on = tvF.key === k; c += `<button class="tv-seat${tk ? ' tk' : ''}${on ? ' on' : ''}" ${tk ? 'disabled' : `onclick="tvPickSeat('${k}')"`}>${q}</button>`; }
+        rows += `<div class="tv-srow"><span>${r}</span>${c}<span>${r}</span></div>`;
+    }
+    return `<button class="tv-back" onclick="tvF.sec=null;tvF.key='';tvStep()">← Denah</button><h3 class="tv-sh">Section ${escHtml(tvF.sec)}</h3><div class="tv-stagebar">PANGGUNG</div>${rows}
+        <div class="tv-leg"><span><i class="g"></i>Tersedia</span><span><i class="r"></i>Terisi</span><span><i class="o"></i>Pilihanmu</span></div>
+        <button class="tv-btn" ${tvF.key ? '' : 'disabled'} onclick="tvSeatOk()">Lanjut ke Pembayaran</button>`;
+}
+// --- Podcast: kursi bioskop ---
+function tvCinemaHtml(s) {
+    const R = 'ABCDEFGH'.split(''), C = 12;
+    let rows = '';
+    R.forEach(r => {
+        let c = '';
+        for (let q = 1; q <= C; q++) { const k = r + q, tk = tvF.taken.has(k), on = tvF.key === k; c += `<button class="tv-cs${tk ? ' tk' : ''}${on ? ' on' : ''}${q === 6 ? ' aisle' : ''}" ${tk ? 'disabled' : `onclick="tvPickSeat('${k}')"`}>${q}</button>`; }
+        rows += `<div class="tv-crow"><span>${r}</span>${c}<span>${r}</span></div>`;
+    });
+    return `<h3 class="tv-sh">Pilih Kursi Bioskop</h3><div class="tv-screen">LAYAR</div><div class="tv-cin">${rows}</div>
+        <div class="tv-leg"><span><i class="g"></i>Tersedia</span><span><i class="r"></i>Terisi</span><span><i class="o"></i>Pilihanmu</span></div>
+        <button class="tv-btn" ${tvF.key ? '' : 'disabled'} onclick="tvSeatOk()">Lanjut ke Pembayaran</button>`;
+}
+function tvPickSeat(k) { tvF.key = k; tvStep(); }
+function tvSeatOk() { if (!tvF.key) return; tvF.step = 'pay'; const s = tvById(tvF.id); Object.assign(tvF, tvParseSeat(s, tvF.key)); tvStep(); }
+function tvParseSeat(s, key) {
+    if (s.type === 'podcast') return { sec: '', row: key[0], no: key.slice(1) };
+    const p = key.split('-'); return { sec: p[0], row: p[1], no: p[2] };
+}
+async function tvPay() {
+    const s = tvById(tvF.id), btn = document.getElementById('tvPayBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Memproses…'; }
+    try {
+        if (tvStatus(s) === 'closed') throw new Error('closed');
+        await window.loreviaDoc.set('showTickets', tvF.id + '_' + tvF.key, { showId: tvF.id, name: tvF.name, seat: tvF.key, sec: tvF.sec || '', row: String(tvF.row), no: String(tvF.no), cid: tvCid(), tno: tvF.tno, ts: Date.now() });
+        tvLS.set('lv_tix_' + s.id, { name: tvF.name, tno: tvF.tno, key: tvF.key, sec: tvF.sec || '', row: tvF.row, no: tvF.no });
+        tvF.step = 'done'; tvStep();
+    } catch (e) {
+        console.error(e);
+        const closed = e && e.message === 'closed';
+        alert(closed ? 'Maaf, acara sudah ditutup.' : 'Kursi ini baru saja diambil orang lain atau koneksi bermasalah. Silakan pilih kursi lain.');
+        if (closed) return tvOvClose();
+        tvF.taken.add(tvF.key); tvF.key = ''; tvF.step = 'seat'; tvStep();
+    }
+}
+
+// ================= RUANG TONTON (LIVE / ULANG) =================
+let tvR = null;
+const tvAvc = n => `hsl(${tvHash(n) % 360} 55% 48%)`;
+async function tvEnter(id, replay) {
+    const s = tvById(id); if (!s) return;
+    const t = tvLS.get('lv_tix_' + id, null);
+    if (!replay && (!t || !t.key || tvStatus(s) === 'closed')) return tvOpenShow(id);
+    tvLeave(true);
+    const pod = s.type === 'podcast';
+    tvR = { id: String(id), s, replay: !!replay, t: t || { name: 'Penonton' }, msgs: [], timers: [], unwatch: null, mainReady: false, hold: false, closed: false, adSeg: null, likes: Number(s.likes) || 0, views: Number(s.views) || 0, liked: !!tvLS.get('lv_lk_' + id, false), lastSend: 0 };
+    const R = tvR;
+    const el = document.createElement('div');
+    el.id = 'tvRoom'; el.className = 'tv-room ' + (pod ? 'pod' : 'con') + (replay ? ' replay' : '');
+    el.style.setProperty('--ac', s.accent || (pod ? '#e0a526' : '#ff4fa0'));
+    const seat = replay ? '' : (pod ? `Kursi ${t.row}${t.no}` : `Sec ${t.sec} · ${t.row}-${t.no}`);
+    el.innerHTML = `<div class="tv-rh"><button class="tv-rb" onclick="tvLeave()" aria-label="Keluar">←</button><div class="tv-rt"><b>${escHtml(s.title)}</b><small>${escHtml(s.subtitle || '')}</small></div>
+        <span class="tv-live" id="tvLiveB">${replay ? '⟲ ULANG' : '● LIVE'}</span><span class="tv-vw" id="tvVw">👁 …</span></div>
+        ${pod ? tvSponsorsHtml() : ''}
+        <div class="tv-rm"><div class="tv-rl">
+            <div class="tv-pw" id="tvPw" ${(s.thumb || s.cover) ? `style="background:#000 url('${escHtml(s.thumb || s.cover)}') center/cover"` : ''}><video id="tvV" ${(s.thumb || s.cover) ? `poster="${escHtml(s.thumb || s.cover)}"` : ''} playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlsList="nodownload noplaybackrate"></video>
+                <div class="tv-adl" id="tvAdl" hidden><video id="tvAdV" playsinline webkit-playsinline disablepictureinpicture></video><div class="tv-bump" id="tvBump"><b>Kami akan segera kembali</b><span id="tvBumpN"></span></div>
+                    <a class="tv-adb" id="tvAdB" hidden target="_blank" rel="noopener noreferrer nofollow"><img alt="Iklan"></a><span class="tv-adtag">IKLAN</span></div>
+                <div class="tv-msg" id="tvMsg"><div class="tv-msg-in"><div class="tv-spin"></div><b>Menyiapkan siaran…</b><small id="tvMsgS"></small></div></div>
+                <button class="tv-snd" id="tvSnd" hidden onclick="tvUnmute()">🔇 Ketuk untuk menyalakan suara</button>
+                <div class="tv-ctl" id="tvCtl">${replay ? `<button onclick="tvTogglePlay()" id="tvPP" aria-label="Putar/jeda">⏸</button><input type="range" id="tvSeek" min="0" max="1000" value="0"><span id="tvTm">0:00</span>` : `<span class="tv-lv">● LIVE</span><span class="tv-sp1"></span>`}
+                    <button onclick="tvMute()" id="tvMt" aria-label="Suara">🔊</button><input type="range" id="tvVol" min="0" max="100" value="100" aria-label="Volume"><button onclick="tvFs()" aria-label="Layar penuh">⛶</button></div></div>
+            <div class="tv-info"><div class="tv-it"><h2>${escHtml(s.title)}</h2><p>${escHtml(s.subtitle || '')}${seat ? ` · <span class="tv-seatchip">${escHtml(seat)}</span>` : ''}</p></div>
+                <button class="tv-lk${R.liked ? ' on' : ''}" id="tvLk" onclick="tvLike()"><span>${R.liked ? '❤️' : '🤍'}</span><b id="tvLkN">${R.likes}</b></button></div>
+            ${pod ? tvBannersHtml() + `<div class="tv-studio">${(s.studio ? [s.studio] : TV_STUDIOS).map(x => `<img src="${escHtml(x)}" alt="Studio" loading="lazy">`).join('')}${s.logo ? `<img class="lg" src="${escHtml(s.logo)}" alt="Logo podcast">` : `<img class="lg" src="${TV_PODCAST_LOGO}" alt="Logo podcast">`}</div>` : ''}
+        </div>
+        <aside class="tv-chat"><div class="tv-ch-h">💬 Chat ${replay ? 'siaran ulang' : 'langsung'}</div><div class="tv-ch-l" id="tvChL"></div>
+            ${replay ? `<div class="tv-ch-n">Acara sudah berakhir. Komentar ditutup, kamu hanya bisa menyukai.</div>` :
+              `<form class="tv-ch-f" onsubmit="tvSend(event)"><span class="tv-ch-nm" style="background:${tvAvc(R.t.name)}">${escHtml((R.t.name || '?').charAt(0).toUpperCase())}</span><input id="tvChI" maxlength="200" placeholder="Komentar sebagai ${escHtml(R.t.name)}…" autocomplete="off"><button class="tv-btn sm" type="submit">Kirim</button></form>`}</aside></div>`;
+    document.body.appendChild(el); document.documentElement.classList.add('tv-lock');
+    tvBannersInit();
+    tvBindPlayer();
+    tvChatInit();
+    if (!replay) { tvPresence(); R.timers.push(setInterval(tvPresence, 20000)); R.timers.push(setInterval(tvTick, 500)); }
+    else tvPresence(true);
+    if (!tvR.counted) { tvR.counted = true; window.loreviaBump('shows', id, 'views', 1); }
+    // muat video utama
+    try {
+        const prog = (d, n) => { const m = document.getElementById('tvMsgS'); if (m) m.textContent = Math.round(d / n * 100) + '%'; };
+        const url = await tvSrc({ url: s.videoUrl, mid: s.mid, chunks: s.chunks, fileType: s.fileType }, prog);
+        if (!tvR || tvR.id !== String(id)) return;
+        const v = document.getElementById('tvV'); v.src = url; v.load();
+        v.addEventListener('loadedmetadata', () => { if (!tvR) return; tvR.mainReady = true; if (replay) { v.play().then(() => hideMsg()).catch(() => { v.muted = true; v.play().catch(() => {}); tvSndShow(); hideMsg(); }); } tvTick(); }, { once: true });
+        v.addEventListener('error', () => tvMsg('Video tidak dapat dimuat.', 'Periksa koneksi lalu coba lagi.'));
+        if (!replay && s.type === 'podcast') (tvTimeline(s).segs.filter(x => x.k === 'ad')).forEach(x => { if (x.ad.mid) tvSrc(x.ad).catch(() => {}); });
+        function hideMsg() { const m = document.getElementById('tvMsg'); if (m) m.classList.add('off'); }
+    } catch (e) { console.error(e); tvMsg('Siaran belum tersedia.', 'Video acara belum diunggah atau gagal dimuat.'); }
+}
+function tvMsg(a, b, btn) {
+    const m = document.getElementById('tvMsg'); if (!m) return;
+    m.classList.remove('off'); m.innerHTML = `<div class="tv-msg-in"><b>${a}</b><small>${b || ''}</small>${btn || ''}</div>`;
+}
+function tvBindPlayer() {
+    const R = tvR, v = document.getElementById('tvV'), ad = document.getElementById('tvAdV');
+    [v, ad].forEach(x => {
+        x.addEventListener('contextmenu', e => e.preventDefault());
+        x.addEventListener('ratechange', () => { if (!R.replay && x.playbackRate !== 1) x.playbackRate = 1; });
+        x.addEventListener('pause', () => { if (!R.replay && !R.hold && !x.ended && x === (R.adActive ? ad : v)) x.play().catch(() => {}); });
+    });
+    const vol = document.getElementById('tvVol');
+    vol.oninput = () => { const val = vol.value / 100; [v, ad].forEach(x => { x.volume = val; x.muted = val === 0; }); document.getElementById('tvMt').textContent = val === 0 ? '🔇' : '🔊'; };
+    if (R.replay) {
+        const seek = document.getElementById('tvSeek');
+        v.addEventListener('timeupdate', () => { if (!v.duration) return; if (!seek.matches(':active')) seek.value = v.currentTime / v.duration * 1000; document.getElementById('tvTm').textContent = tvDur(v.currentTime) + ' / ' + tvDur(v.duration); });
+        seek.oninput = () => { if (v.duration) v.currentTime = seek.value / 1000 * v.duration; };
+        v.addEventListener('play', () => { document.getElementById('tvPP').textContent = '⏸'; }); v.addEventListener('pause', () => { document.getElementById('tvPP').textContent = '▶'; });
+        v.addEventListener('ended', () => { document.getElementById('tvPP').textContent = '↻'; });
+        document.getElementById('tvPw').addEventListener('click', e => { if (!e.target.closest('.tv-ctl,.tv-snd')) tvTogglePlay(); });
+    }
+    document.getElementById('tvPw').addEventListener('dblclick', tvFs);
+    document.addEventListener('visibilitychange', tvVis);
+}
+function tvVis() { if (tvR && !tvR.replay && document.visibilityState === 'visible') { tvR.needSeek = true; tvTick(); } }
+function tvTogglePlay() { const v = document.getElementById('tvV'); if (!v) return; if (v.ended) v.currentTime = 0; v.paused ? v.play().catch(() => {}) : v.pause(); }
+function tvMute() { const v = document.getElementById('tvV'), a = document.getElementById('tvAdV'), m = !v.muted; v.muted = a.muted = m; document.getElementById('tvMt').textContent = m ? '🔇' : '🔊'; }
+function tvSndShow() { const b = document.getElementById('tvSnd'); if (b) b.hidden = false; }
+function tvUnmute() { const v = document.getElementById('tvV'), a = document.getElementById('tvAdV'); v.muted = a.muted = false; document.getElementById('tvSnd').hidden = true; document.getElementById('tvMt').textContent = '🔊'; v.play().catch(() => {}); a.play().catch(() => {}); }
+function tvFs() {
+    const pw = document.getElementById('tvPw'); if (!pw) return;
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    if (pw.classList.contains('fake')) { pw.classList.remove('fake'); return; }
+    const rq = pw.requestFullscreen || pw.webkitRequestFullscreen;
+    if (rq) { const pr = rq.call(pw); if (pr && pr.catch) pr.catch(() => pw.classList.add('fake')); try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }
+    else pw.classList.add('fake');
+}
+// Setiap 0,5 detik: hitung posisi siaran dari jam server, lalu sinkronkan pemutar (tanpa pause/seek manual).
+function tvTick() {
+    const R = tvR; if (!R || R.replay) return;
+    const s = tvById(R.id) || R.s; R.s = s;
+    const now = tvNow();
+    if (s.closeAt && now >= s.closeAt && !R.closed) {
+        R.closed = true;
+        const v = document.getElementById('tvV'); R.hold = true; if (v) v.pause();
+        const can = s.mid || s.videoUrl;
+        tvMsg('Maaf, acara sudah ditutup', can ? 'Ingin nonton ulang live yang disiarkan?' : '', `<div class="tv-dlg-b">${can ? `<button class="tv-btn" onclick="var i='${escHtml(R.id)}';tvLeave();tvEnter(i,true)">Ya, nonton ulang</button>` : ''}<button class="tv-btn ghost" onclick="tvLeave()">Keluar</button></div>`);
+        return;
+    }
+    if (R.closed) return;
+    const tl = tvTimeline(s), st = Number(s.startAt) || Number(s.openAt) || now, t = (now - st) / 1000;
+    const v = document.getElementById('tvV'), ad = document.getElementById('tvAdV'), adl = document.getElementById('tvAdl'), badge = document.getElementById('tvLiveB'); if (!v) return;
+    if (t < 0) {
+        R.hold = true; v.pause(); badge.textContent = '⏱ SEGERA'; badge.classList.add('wait');
+        tvMsg('Live dimulai dalam', `<span class="tv-cd">${tvDur(-t)}</span>`, `<small>${escHtml(tvFmt(st))}</small>`);
+        return;
+    }
+    if (t >= tl.total) {
+        R.hold = true; v.pause(); if (ad) ad.pause(); badge.textContent = 'SELESAI'; badge.classList.add('wait');
+        const can = s.mid || s.videoUrl;
+        tvMsg('Siaran telah selesai', 'Terima kasih sudah menonton!', can ? `<div class="tv-dlg-b"><button class="tv-btn" onclick="var i='${escHtml(R.id)}';tvLeave();tvEnter(i,true)">Tonton ulang</button></div>` : '');
+        return;
+    }
+    badge.textContent = '● LIVE'; badge.classList.remove('wait');
+    if (!R.mainReady) { return; }
+    const msg = document.getElementById('tvMsg'); if (msg && !msg.classList.contains('off')) msg.classList.add('off');
+    const seg = tl.segs.find(x => t >= x.start && t < x.start + x.len) || tl.segs[tl.segs.length - 1];
+    if (seg.k === 'c') {
+        R.adActive = false; adl.hidden = true; if (ad && !ad.paused) ad.pause();
+        const target = seg.from + (t - seg.start);
+        R.hold = false;
+        if (R.needSeek || Math.abs(v.currentTime - target) > 1.6) { try { v.currentTime = target; } catch (e) {} R.needSeek = false; }
+        if (v.paused) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); tvSndShow(); });
+        else if (!v.muted) { const b = document.getElementById('tvSnd'); if (b) b.hidden = true; }
+    } else {
+        R.hold = true; if (!v.paused) v.pause(); R.adActive = true; adl.hidden = false;
+        const rel = t - seg.start, a = seg.ad, bump = document.getElementById('tvBump'), bn = document.getElementById('tvBumpN'), bn2 = document.getElementById('tvAdB');
+        if (R.adSeg !== seg.start) {
+            R.adSeg = seg.start; R.adLoaded = false;
+            const img = bn2.querySelector('img'); if (a.banner) { img.src = a.banner; bn2.hidden = false; } else bn2.hidden = true;
+            if (a.link) bn2.href = a.link; else bn2.removeAttribute('href');
+            if (a.mid || a.url) tvSrc(a).then(u => { if (tvR && R.adSeg === seg.start) { ad.src = u; R.adLoaded = true; } }).catch(() => {});
+        }
+        if (rel < TV_BUMP) { bump.hidden = false; ad.style.visibility = 'hidden'; bn.textContent = ' · iklan dalam ' + Math.ceil(TV_BUMP - rel) + ' detik'; if (!ad.paused) ad.pause(); }
+        else {
+            bump.hidden = true; ad.style.visibility = (a.mid || a.url) ? 'visible' : 'hidden';
+            if ((a.mid || a.url) && R.adLoaded) { const tg = rel - TV_BUMP; if (Math.abs(ad.currentTime - tg) > 1.6) { try { ad.currentTime = Math.min(tg, ad.duration || tg); } catch (e) {} } if (ad.paused && tg < (ad.duration || 1e9)) { ad.muted = v.muted; ad.volume = v.volume; ad.play().catch(() => {}); } }
+        }
+    }
+}
+// ---- Penonton, suka, chat ----
+async function tvPresence(once) {
+    const R = tvR; if (!R) return;
+    try {
+        if (!R.replay) await window.loreviaDoc.set('showPresence', R.id + '_' + tvCid(), { showId: R.id, ts: tvNow() });
+        const rows = await window.loreviaDoc.where('showPresence', 'showId', R.id);
+        const n = rows.filter(r => r.ts > tvNow() - 50000).length;
+        const d = await window.loreviaDoc.get('shows', R.id);
+        if (!tvR) return;
+        if (d) { R.likes = Number(d.likes) || 0; R.views = Number(d.views) || 0; }
+        const vw = document.getElementById('tvVw'), lk = document.getElementById('tvLkN');
+        if (vw) vw.textContent = R.replay ? '👁 ' + R.views + ' tayangan' : '👁 ' + Math.max(1, n) + ' menonton';
+        if (lk) lk.textContent = R.likes;
+    } catch (e) { const vw = document.getElementById('tvVw'); if (vw && !vw.dataset.ok) vw.textContent = '👁 —'; }
+}
+async function tvLike() {
+    const R = tvR; if (!R) return;
+    R.liked = !R.liked; tvLS.set('lv_lk_' + R.id, R.liked);
+    R.likes = Math.max(0, R.likes + (R.liked ? 1 : -1));
+    const b = document.getElementById('tvLk'); b.classList.toggle('on', R.liked); b.firstChild.textContent = R.liked ? '❤️' : '🤍'; document.getElementById('tvLkN').textContent = R.likes;
+    window.loreviaBump('shows', R.id, 'likes', R.liked ? 1 : -1);
+}
+function tvChatInit() {
+    const R = tvR;
+    R.unwatch = window.loreviaDoc.watch('showChat', [['showId', R.id]], ch => {
+        if (!tvR || tvR !== R) return;
+        ch.forEach(c => { if (c.type === 'removed') R.msgs = R.msgs.filter(m => m._id !== c.data._id); else if (!R.msgs.some(m => m._id === c.data._id)) R.msgs.push(c.data); });
+        R.msgs.sort((a, b) => a.ts - b.ts); if (R.msgs.length > 150) R.msgs = R.msgs.slice(-150);
+        const l = document.getElementById('tvChL'); if (!l) return;
+        const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
+        l.innerHTML = R.msgs.length ? R.msgs.map(m => `<div class="tv-cm"><span class="av" style="background:${tvAvc(m.name)}">${escHtml((m.name || '?').charAt(0).toUpperCase())}</span><div><b>${escHtml(m.name)}</b>${m.seat ? `<em>${escHtml(m.seat)}</em>` : ''}<p>${escHtml(m.text)}</p></div></div>`).join('') : '<div class="tv-ch-e">Belum ada komentar. Jadilah yang pertama!</div>';
+        if (near || !R.chatSeen) l.scrollTop = l.scrollHeight; R.chatSeen = true;
+    });
+}
+async function tvSend(e) {
+    e.preventDefault();
+    const R = tvR, inp = document.getElementById('tvChI'); if (!R || R.replay || R.closed) return;
+    const text = inp.value.trim().slice(0, 200); if (!text) return;
+    if (Date.now() - R.lastSend < 1500) return; R.lastSend = Date.now();
+    if (tvNow() >= (R.s.closeAt || Infinity)) return;
+    inp.value = '';
+    try {
+        await window.loreviaDoc.set('showChat', R.id + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), { showId: R.id, name: R.t.name, seat: R.s.type === 'podcast' ? `${R.t.row}${R.t.no}` : `${R.t.sec}`, text, cid: tvCid(), ts: Date.now() });
+    } catch (err) { console.error(err); inp.value = text; alert('Komentar gagal dikirim. Acara mungkin sudah ditutup.'); }
+}
+function tvLeave(silent) {
+    const R = tvR; if (!R) { return; }
+    R.timers.forEach(clearInterval); if (R.unwatch) R.unwatch();
+    document.removeEventListener('visibilitychange', tvVis);
+    if (!R.replay) { try { window.loreviaDoc.del('showPresence', R.id + '_' + tvCid()); } catch (e) {} }
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement; if (fsEl) { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }
+    const el = document.getElementById('tvRoom'); if (el) { el.querySelectorAll('video').forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); el.remove(); }
+    clearInterval(tvBanTimer); tvR = null;
+    if (!document.getElementById('tvOv')) document.documentElement.classList.remove('tv-lock');
+}
+
+
 // ======== Halaman: video-playlist ========
 // Tampilan halaman "Video Playlist - Lorevia Entertainment" (route: video-playlist).
 // Markup disalin apa adanya dari versi satu file.
@@ -7426,6 +8104,7 @@ async function loadAudioPlaylistData() { audioPlaylistLoaded = true; }   // data
                     { key: 'coop', label: '🤝 Kerja Sama' },
                     { key: 'dispatch', label: '📰 Dispatch Resmi' },
                     { key: 'medpart', label: '▶ Promote Medpart' },
+                    { key: 'tonton', label: '🎪 Konser & Podcast' },
                     { key: 'video', label: '🎬 Video Playlist' },
                     { key: 'audio', label: '🎧 Audio Playlist' },
                     { key: 'store', label: '🛍️ Toko & Pesanan' },
@@ -7609,6 +8288,7 @@ async function loadAudioPlaylistData() { audioPlaylistLoaded = true; }   // data
                         ${adminTab === 'struktur' ? renderStructureTab() : ''}
                         ${adminTab === 'verse' ? renderVerseTab() : ''}
                         ${adminTab === 'medpart' ? renderMedpartTab() : ''}
+                        ${adminTab === 'tonton' ? renderTontonTab() : ''}
 
                         ${adminTab === 'video' ? `
                         <!-- ===== TAB: VIDEO PLAYLIST ===== -->
@@ -7798,6 +8478,7 @@ const PAGE_RENDERERS = {
     'struktur': renderView_struktur,
     'guestbox': renderView_guestbox,
     'aktivitas': renderView_aktivitas,
+    'tonton': renderView_tonton,
     'video-playlist': renderView_video_playlist,
     'audio-playlist': renderView_audio_playlist,
     'admin-dashboard': renderView_admin_dashboard
@@ -8004,8 +8685,8 @@ var LOGO_DISPATCH = '<img class="lv-img lv-dp" alt="Dispatch" src="data:image/jp
     }
 
     // ---- Tampilan aplikasi: tab bar bawah + menu launcher ----
-    var TABS = [['beranda', 'home', 'Beranda'], ['aktivitas', 'movie-open', 'Aktivitas'], ['member', 'star', 'Artis'], ['__profil', 'people', 'Profil']];
-    var TILES = [['about', 'flower', 'About'], ['history', 'history', 'History'], ['kerjasama', 'people', 'Kerja Sama'], ['aktivitas', 'movie-open', 'Aktivitas'],
+    var TABS = [['beranda', 'home', 'Beranda'], ['tonton', 'play-circle', 'Live'], ['member', 'star', 'Artis'], ['__profil', 'people', 'Profil']];
+    var TILES = [['about', 'flower', 'About'], ['history', 'history', 'History'], ['kerjasama', 'people', 'Kerja Sama'], ['tonton', 'play-circle', 'Live'],
         ['struktur', 'butterfly', 'Struktur'], ['member', 'star', 'Members'], ['pengumuman', 'bullhorn', 'Pengumuman'], ['achievement', 'trophy', 'Achievement'],
         ['medpart', 'play-circle', 'Promote'], ['toko', 'shopping', 'Store'], ['guestbox', 'mailbox', 'Guest Box']];
     function build() {

@@ -18,3 +18,20 @@
 - [F-PREF] vsPrefs, vsPrefSet, vsApplyPrefs — mode terang/gelap/ikut HP, warna aksen, efek suara, getar, dll
 - [F-PENGATURAN] vsSettingsHtml; [F-USERNAME] vsUnameSheet/vsUnameSave; [F-CHECKIN] vsCheckIn; [F-MOOD] vsMoodSheet; [F-SIMPAN] vsSaveToggle, vsSavedSet; [F-BAGIKAN] vsSharePost; [F-HIASAN] vsDecoHtml
 - CSS: blok "V14" di akhir assets/css/theme.css; dasbor admin hijau zaitun di blok ".adm"
+
+## v15 — Members ala referensi, Konser & Podcast Live
+
+| Fitur | Kode |
+|---|---|
+| Halaman Members: pencarian + chip generasi, kartu per generasi, profil satu halaman | `assets/js/pages/member.js` (`memberCardsHtml`, `memberProfileHtml`), CSS blok `[MEMBER-V2]` di `theme.css` |
+| Menu "Konser & Podcast Live" (menggantikan Aktivitas di sidebar/tab) | route `tonton` → `assets/js/pages/tonton.js`; `index.html` (sidebar), `appmode.js` (tab bawah) |
+| Jam server (semua perangkat sinkron) | `tvNow()` / `tvOff` di `tonton.js` |
+| Status acara (soon/open/live/ended/closed) + garis waktu iklan | `tvStatus`, `tvTimeline` |
+| Poster diklik → belum buka / tutup ("ingin nonton ulang?") / alur tiket | `tvOpenShow` |
+| Tiket gaya poster + barcode, animasi scan, pilih kursi (denah konser / kursi bioskop), bayar gratis | `tvTicketHtml`, `tvStep`, `tvPlanHtml`, `tvCinemaHtml`, `tvPay` |
+| Ruang tonton live (tanpa pause/seek, sinkron), layar penuh, penonton real-time, suka, chat bernama tiket | `tvEnter`, `tvTick`, `tvPresence`, `tvLike`, `tvChatInit`, `tvSend` |
+| Iklan podcast (maks 3, "Kami akan segera kembali", banner klik) | `tvTimeline` (segmen `ad`) + cabang `ad` di `tvTick` |
+| Banner iklan podcast (foto/video animasi), sponsor geser | `tvBannersHtml`, `tvSponsorsHtml`, aset `assets/tonton/` |
+| Tonton ulang setelah ditutup (komentar tutup, hanya suka) | `tvEnter(id, true)` |
+| Admin: jadwal buka/tayang/tutup, unggah video, iklan, banner, statistik | `assets/js/tonton-admin.js`, tab `tonton` di `admin-dashboard.js` |
+| Aturan Firestore: tiket/komentar ditolak server di luar jam buka | blok `T01` di `firestore.rules` |
